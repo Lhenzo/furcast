@@ -9,7 +9,7 @@ DAYS = [(date(2026, 12, 27) + timedelta(n)).isoformat() for n in range(8)]
 
 def fake(rain):
     """Every model gives the same mild weather, rain chosen per model."""
-    data = {"days": DAYS, "rain": {m["id"]: [rain(m)] * 8 for m in f.MODELS}, "rain3h": {}}
+    data = {"days": DAYS, "rain": {m["id"]: [rain(m)] * 8 for m in f.MODELS}, "rain3h": {}, "rain1h": {}}
     for key, value in {"gust": 40, "tmax": 9, "tmin": -0.3, "cloud": 20}.items():
         data[key] = {m["id"]: [value] * 8 for m in f.MODELS}
     return data
@@ -30,17 +30,42 @@ assert all(not m["fine"] for _, _, m in f.votes(fake(lambda m: 0), "rain", 6))
 city = {"name": "Paris", "meteoblue": "https://example.com"}
 body = f.build_issue([(city, fake(lambda m: 0))], range(1, 8))
 assert "-0/" not in body
-edited = body.replace("Mon 28: ☀️ 0/9°C, rain 0 mm, gusts 40 km/h", "Mon 28: 🌧️ -2/7°C, rain 6 mm, gusts 65 km/h, stay in!")
+edited = body.replace("Mon 28: ☀️ 0/9°C, dry, gusts 40 km/h", "Mon 28: 🌧️ -2/7°C, heavy rain in the morning (6 mm), gusts 65 km/h, stay in this evening!")
 assert edited != body
 days = f.parse_final(edited.replace("\n", "\r\n"), date(2026, 12, 27))["Paris"]["days"]
 assert len(days) == 7 and "2027-01-03" in days, days
-assert days["2026-12-28"] == {"tmin": -2, "tmax": 7, "rain": 6.0, "gust": 65}
+assert days["2026-12-28"] == {
+    "tmin": -2, "tmax": 7, "gust": 65, "rain": 6.0, "level": "heavy", "when": ["morning"], "maybe": False,
+}
+assert days["2026-12-29"]["rain"] == 0
+assert f.parse_rain(", rain 2 mm, gusts 40 km/h")["rain"] == 2  # issues opened before rain was in words
+assert f.parse_rain(", dry in the morning, heavy showers in the afternoon")["when"] == ["afternoon"]
 
 # Hourly rain is stamped at the end of the hour: 1 mm at 03:00 fell before 03:00, so it is in the first block
 hours = [0] * 24
 hours[3] = 1
 assert f.three_hours(hours) == [1, 0, 0, 0, 0, 0, 0, 0]
 assert f.three_hours([None] * 24) == [None] * 8
+
+# Same 7 mm: one hour in the morning, or seven hours from noon
+def seven(hours):
+    data = fake(lambda m: 7)
+    data["rain1h"] = {m["id"]: ([7 / len(hours) if h in hours else 0 for h in range(24)] * 8)[:-1] for m in f.MODELS}
+    return data
+for hours, words in (([8], "heavy rain in the morning (7 mm)"), (range(12, 19), "moderate rain in the afternoon and evening (7 mm)")):
+    line = f.message(city, seven(hours), range(1, 8))
+    assert line.count(words) == 7, line
+three = f.rain_text(seven([1, 8, 14]), 1, {"wet": 0.5, "tmax": 9, "unsure": True})
+assert three == "maybe moderate rain in the early hours and morning and afternoon (7 mm)", three
+assert f.parse_rain(f", {three}, gusts 9 km/h") == {"rain": 7, "level": "moderate", "when": list(f.PARTS[:3]), "maybe": True}
+
+# Models agree on the amount but not on when
+spread = seven([8])
+for n, m in enumerate(f.MODELS):
+    spread["rain1h"][m["id"]] = ([7 if h == n % 4 * 6 else 0 for h in range(24)] * 8)[:-1]
+words = f.rain_text(spread, 6, f.summary(spread, 6))
+assert words == "heavy rain at some point (7 mm)", words
+assert f.parse_rain(f", {words}") == {"rain": 7, "level": "heavy", "when": [], "maybe": False}
 
 # Same night, half the votes before midnight and half after: timing is unsure, rain is not
 night = fake(lambda m: 0)
@@ -49,11 +74,12 @@ for m in f.MODELS:
     d, block = (3, 31) if before else (4, 32)
     night["rain"][m["id"]] = [4 if n == d else 0 for n in range(8)]
     night["rain3h"][m["id"]] = [4 if n == block else 0 for n in range(64)]
+    night["rain1h"][m["id"]] = [4 if n == block * 3 else 0 for n in range(191)]
     before = not before
 assert [d for d, _ in f.midnight_rain(night, range(1, 8))] == [3]
 text = f.message(city, night, range(1, 8))
 assert "Night of Wed 30 to Thu 31: rain likely" in text
-assert "Wed 30 21:00 to Thu 31 00:00 (4.0 mm)" in f.timing_table(night, range(1, 8))
+assert "Wed 30 21:00 to Thu 31 00:00 (4.0 mm, max 4.0 mm/h)" in f.timing_table(night, range(1, 8))
 short = fake(lambda m: 0)
 short["rain3h"] = {f.MODELS[0]["id"]: [0] * 20 + [None] * 44}
 assert "dry, no data after Tue 29 12:00" in f.timing_table(short, range(1, 8))

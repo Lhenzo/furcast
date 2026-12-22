@@ -15,8 +15,8 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 
 | Path | Content | When |
 |---|---|---|
-| `data/raw/<date>.json` | Every model's forecast, with rain per 3 hours, about 38 KB a day | Daily |
-| `data/final/<date>.json` | Your edited message and its numbers | When you close the issue |
+| `data/raw/<date>.json` | Every model's forecast, with rain per hour and per 3 hours, about 86 KB a day | Daily |
+| `data/final/<date>.json` | Your edited message, its numbers, and when and how hard it rains | When you close the issue |
 
 ## Change it
 
@@ -27,6 +27,14 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 ## How the draft is made
 
 Each number is a weighted median of the models. Votes depend on how far ahead the day is: fine models (AROME, ICON-D2, UKV) lead for today and tomorrow, ECMWF leads later. ❓ means 30 to 70% of votes see at least 1 mm of rain. 🌙 means rain is likely overnight but midnight splits it, so each day alone looks unsure.
+
+Rain is described from the models that see at least 1 mm that day:
+
+- **When**: early hours (0 to 6), morning (6 to 12), afternoon (12 to 18), evening (18 to 24). A part is named when at least half of their votes put 0.5 mm or more there. "At some point" means they agree on rain but not on when.
+- **How hard**: the wettest hour. Light is under 1 mm, moderate 1 to 4, heavy 4 or more. Both limits are choices, since agencies disagree: "heavy" starts at [1 mm per hour for Yr](https://hjelp.yr.no/hc/en-us/articles/115003696813-What-does-light-and-heavy-rain-mean) and [7.6 for the American Meteorological Society](https://glossary.ametsoc.org/w/index.php?curid=4721). Change both at the top of `forecast.py`.
+- **Maybe**: 30 to 70% of votes see rain, and the text says what it looks like if it comes. Under 30%, the day is "dry".
+
+Models average rain over their grid, and several give only 3 or 6-hour steps later in the week, so real showers can be shorter and harder than the text says.
 
 ## Sources for model notes
 

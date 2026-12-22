@@ -21,6 +21,9 @@ MODELS = CONFIG["models"]
 SHOWN_DAYS = 7
 WET_MM = 1.0
 BLOCK_WET_MM = 0.3  # rain in 3 hours that counts as "raining" in the timing table
+PART_WET_MM = 0.5  # rain in 6 hours that counts as "raining" in the message
+MODERATE, HEAVY = 1, 4  # mm in the wettest hour. Agencies disagree on the limits: tune them
+PARTS = ("early hours", "morning", "afternoon", "evening")  # 6 hours each, from midnight
 VARS = {  # name: (Open-Meteo variable, table title)
     "rain": ("precipitation_sum", "Rain (mm)"),
     "gust": ("wind_gusts_10m_max", "Max gust (km/h)"),
@@ -28,9 +31,7 @@ VARS = {  # name: (Open-Meteo variable, table title)
     "tmin": ("temperature_2m_min", "Min temperature (°C)"),
     "cloud": ("cloud_cover_mean", "Cloud cover (%)"),
 }
-LINE = re.compile(
-    r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C, rain (\d+(?:\.\d+)?) mm(?:, gusts (\d+) km/h)?", re.M
-)
+LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 
 
 def fetch(city):
@@ -56,11 +57,14 @@ def fetch(city):
                 raise
             time.sleep(20)
     daily, hourly = reply["daily"], reply["hourly"]
-    out = {"days": daily["time"], "rain3h": {}}
+    out = {"days": daily["time"], "rain3h": {}, "rain1h": {}}
     for m in MODELS:
-        blocks = three_hours(hourly.get(f"precipitation_{m['id']}") or [])
+        hours = hourly.get(f"precipitation_{m['id']}") or []
+        blocks = three_hours(hours)
         if any(b is not None for b in blocks):
             out["rain3h"][m["id"]] = blocks
+            # same shift as `three_hours`: item 0 is the rain from 00:00 to 01:00
+            out["rain1h"][m["id"]] = [None if v is None else max(0, v) for v in hours[1:]]
     for key, (var, _) in VARS.items():
         out[key] = {}
         for m in MODELS:
@@ -130,6 +134,49 @@ def midnight_rain(data, days):
     return out
 
 
+def rain_detail(data, day):
+    """What the models that see rain say about it: {"mm", "peak" (wettest hour), "when" (list of PARTS)}, or None."""
+    amounts, peaks, wet_parts, total = [], [], [0] * len(PARTS), 0
+    for mm, weight, m in votes(data, "rain", day):
+        if mm < WET_MM:
+            continue
+        amounts.append((mm, weight))
+        hours = data["rain1h"].get(m["id"], [])[day * 24 : day * 24 + 24]
+        if sum(h is not None for h in hours) < 23:  # the very last hour of the forecast is never known
+            continue
+        hours = [h or 0 for h in hours]
+        peaks.append((max(hours), weight))
+        total += weight
+        for p in range(len(PARTS)):
+            if sum(hours[p * 6 : p * 6 + 6]) >= PART_WET_MM:
+                wet_parts[p] += weight
+    if not amounts:
+        return None
+    when = [name for name, weight in zip(PARTS, wet_parts) if total and weight >= total / 2]
+    return {"mm": weighted_median(amounts), "peak": weighted_median(peaks), "when": when}
+
+
+def rain_text(data, day, s):
+    """Rain in words: "dry", "light rain in the morning (2 mm)", "maybe heavy rain at some point (9 mm)"."""
+    if s["wet"] < 0.3:
+        return "dry"
+    r = rain_detail(data, day)
+    if s["tmax"] <= 1:  # same guess as `icon`; mm per hour of water says little about snow
+        kind = "snow"
+    elif r["peak"] is None:
+        kind = "rain"
+    else:
+        kind = f"{'heavy' if r['peak'] >= HEAVY else 'moderate' if r['peak'] >= MODERATE else 'light'} rain"
+    if not r["when"]:
+        when = " at some point"
+    elif len(r["when"]) == len(PARTS):
+        when = " all day"
+    else:
+        when = " in the " + ", ".join(r["when"][:-1]) + (" and " if r["when"][1:] else "") + r["when"][-1]
+        when = when.replace(", ", " and ")  # a comma would end the rain part when the issue is read back
+    return f"{'maybe ' if s['unsure'] else ''}{kind}{when} ({r['mm']:.0f} mm)"
+
+
 def summary(data, day):
     s = {key: weighted_median(votes(data, key, day)) for key in VARS}
     s["wet"] = wet_share(votes(data, "rain", day))
@@ -156,7 +203,7 @@ def message(city, data, days):
         gust = "" if s["gust"] is None else f", gusts {s['gust']:.0f} km/h"
         lines.append(
             f"{label(data['days'][d])}: {icon(s)} {round(s['tmin'])}/{round(s['tmax'])}°C, "
-            f"rain {s['rain']:.0f} mm{gust}{' ❓' if s['unsure'] else ''}"
+            f"{rain_text(data, d, s)}{gust}{' ❓' if s['unsure'] else ''}"
         )
     for d, _ in midnight_rain(data, days):
         lines += ["", f"🌙 Night of {label(data['days'][d])} to {label(data['days'][d + 1])}: rain likely, exact hours still unsure"]
@@ -227,7 +274,8 @@ def timing_table(data, days):
             if wet and start is None:
                 start = i
             elif not wet and start is not None:
-                periods.append(f"{moment(start)} to {moment(i)} ({sum(blocks[start:i]):.1f} mm)")
+                peak = max(h or 0 for h in data["rain1h"][m["id"]][start * 3 : i * 3])
+                periods.append(f"{moment(start)} to {moment(i)} ({sum(blocks[start:i]):.1f} mm, max {peak:.1f} mm/h)")
                 start = None
         reach = max(i for i, b in enumerate(blocks) if b is not None) + 1
         if reach <= days[-1] * 8:  # say so, or a short model looks like a dry forecast
@@ -239,8 +287,9 @@ def timing_table(data, days):
 def build_issue(forecasts, days):
     parts = [
         "Edit the text blocks (pencil or `...` then Edit), copy each one to WhatsApp, then **close this issue**: "
-        "closing saves your version for the scorecard. Keep the `Mon 28: ... 4/9°C, rain 2 mm, gusts 40 km/h` shape; "
-        "anything you add after it or on other lines is fine."
+        "closing saves your version for the scorecard. Keep the `Mon 28: ... 4/9°C, light rain in the morning (2 mm), gusts 40 km/h` shape, with commas between the parts. "
+        "Words it reads: dry, maybe, light, moderate, heavy, early hours, morning, afternoon, evening, all day. "
+        "Anything you add on other lines is fine."
     ]
     for city, data in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(city, data, days)}\n```")
@@ -265,16 +314,30 @@ def draft():
     (ROOT / "draft.md").write_text(build_issue(forecasts, range(first, first + SHOWN_DAYS)), encoding="utf-8")
 
 
+def parse_rain(rest):
+    """Rain from the end of an edited line. Only parts between commas that mention rain count."""
+    text = " ".join(p for p in rest.lower().split(",") if re.search(r"rain|shower|snow", p))
+    mm = re.search(r"(\d+(?:\.\d+)?) mm", text)
+    level = re.search(r"light|moderate|heavy", text)
+    return {
+        "rain": float(mm[1]) if mm else 0.0 if not text and "dry" in rest.lower() else None,
+        "level": level[0] if level else None,
+        "when": [p for p in PARTS if p in text or "all day" in text],
+        "maybe": "maybe" in text,
+    }
+
+
 def parse_final(body, start):
     """Read the edited text blocks. `start` is the issue date, used to turn `Mon 28` into a full date."""
     dates = {(start + timedelta(n)).day: (start + timedelta(n)).isoformat() for n in range(SHOWN_DAYS + 1)}
     cities = {}
     for name, text in re.findall(r"^## (.+?)\s*\n+```text\n(.*?)\n```", body.replace("\r\n", "\n"), re.M | re.S):
         days = {}
-        for number, tmin, tmax, rain, gust in LINE.findall(text):
+        for number, tmin, tmax, rest in LINE.findall(text):
             if int(number) in dates:
+                gust = re.search(r"gusts (\d+)", rest)
                 days[dates[int(number)]] = {
-                    "tmin": int(tmin), "tmax": int(tmax), "rain": float(rain), "gust": int(gust) if gust else None,
+                    "tmin": int(tmin), "tmax": int(tmax), "gust": int(gust[1]) if gust else None, **parse_rain(rest),
                 }
         cities[name] = {"text": text, "days": days}
     return cities
