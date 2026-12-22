@@ -1,11 +1,11 @@
 # Weather forecast drafts
 
-Fetches 20 weather models for Paris, Bruxelles, London and Nice, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with every model's numbers. You correct it, paste it to WhatsApp, and close the issue.
+Fetches 20 weather models for Paris, Bruxelles, London and Nice, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with charts and every model's numbers. You correct it, paste it to WhatsApp, and close the issue.
 
 ## Each week
 
 1. Sunday afternoon, GitHub notifies you of a new issue "Forecast (date)". For any other day: Actions, forecast, Run workflow.
-2. Read "Look at these first", open the model tables, and edit the text blocks.
+2. Read "Look at these first", look at the charts, and edit the text blocks.
 3. Copy each block to its WhatsApp group.
 4. Close the issue. A comment confirms how many days were saved.
 
@@ -16,13 +16,21 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 | Path | Content | When |
 |---|---|---|
 | `data/raw/<date>.json` | Every model's forecast, with rain per hour and per 3 hours, about 86 KB a day | Daily |
+| `data/charts/<date>-<time>-<city>-*.png` | The two charts of each city, about 260 KB per issue | When an issue opens |
 | `data/final/<date>.json` | Your edited message, its numbers, and when and how hard it rains | When you close the issue |
 
 ## Change it
 
 - Cities, models, votes and notes: `config.toml`.
 - Schedule: `.github/workflows/forecast.yml` (UTC).
-- Try it locally: `python3 forecast.py draft`, then open `draft.md`.
+- Try it locally: `python3 forecast.py draft`, then open `draft.md`. Add `charts` at the end to draw the charts too (`pip install matplotlib`); they land in `data/charts`.
+
+## Reading the charts
+
+- **Rain timing**: one row per model, one column per 3 hours, darker blue for harder rain, grey where the model has no data. The bars on top show how many votes see rain at that moment.
+- **Every model, each day**: one dot per model, colored by weather service, bigger when it has more votes. The black line is the draft. A model far from the draft is named.
+
+Exact numbers are folded below the charts.
 
 ## How the draft is made
 

@@ -1,6 +1,7 @@
-"""Multi-model weather draft. Standard library only.
+"""Multi-model weather draft. Standard library only, except for the charts.
 
 python forecast.py draft          fetch models, save data/raw/<date>.json, write draft.md
+python forecast.py draft charts   same, plus charts in data/charts (needs matplotlib)
 python forecast.py final BODY.md DATE   save the edited issue text to data/final/<date>.json
 """
 
@@ -87,14 +88,22 @@ def three_hours(hours):
     return blocks
 
 
+def band(day):
+    """Which of the three weights of a model applies, for a day index (0 = today)."""
+    return 0 if day <= 1 else 1 if day <= 4 else 2
+
+
+def level(peak):
+    return "heavy" if peak >= HEAVY else "moderate" if peak >= MODERATE else "light"
+
+
 def votes(data, key, day):
     """List of (value, weight, model) for one variable and day index (0 = today)."""
-    band = 0 if day <= 1 else 1 if day <= 4 else 2
     found = []
     for m in MODELS:
         values = data[key].get(m["id"])
-        if values and values[day] is not None and m["weight"][band] > 0:
-            found.append((values[day], m["weight"][band], m))
+        if values and values[day] is not None and m["weight"][band(day)] > 0:
+            found.append((values[day], m["weight"][band(day)], m))
     return found
 
 
@@ -166,7 +175,7 @@ def rain_text(data, day, s):
     elif r["peak"] is None:
         kind = "rain"
     else:
-        kind = f"{'heavy' if r['peak'] >= HEAVY else 'moderate' if r['peak'] >= MODERATE else 'light'} rain"
+        kind = f"{level(r['peak'])} rain"
     if not r["when"]:
         when = " at some point"
     elif len(r["when"]) == len(PARTS):
@@ -196,8 +205,14 @@ def label(day):
     return f"{date.fromisoformat(day):%a} {date.fromisoformat(day).day}"
 
 
-def message(city, data, days):
-    lines = [f"*{city['name']}: 7-day forecast*", ""]
+def title(first, last):
+    """`Wed 23 to Tue 29 December`, or `Mon 28 December to Sun 3 January`."""
+    a, b = date.fromisoformat(first), date.fromisoformat(last)
+    return f"{label(first)}{'' if a.month == b.month else f' {a:%B}'} to {label(last)} {b:%B}"
+
+
+def message(data, days):
+    lines = [f"*{title(data['days'][days[0]], data['days'][days[-1]])}*", ""]
     for d in days:
         s = summary(data, d)
         gust = "" if s["gust"] is None else f", gusts {s['gust']:.0f} km/h"
@@ -284,7 +299,12 @@ def timing_table(data, days):
     return "\n".join(rows)
 
 
-def build_issue(forecasts, days):
+def chart_name(stamp, city, kind):
+    return f"{stamp}-{city['name'].replace(' ', '-')}-{kind}.png"
+
+
+def build_issue(forecasts, days, stamp=None):
+    """`stamp`: start of the chart file names, or None for no charts."""
     parts = [
         "Edit the text blocks (pencil or `...` then Edit), copy each one to WhatsApp, then **close this issue**: "
         "closing saves your version for the scorecard. Keep the `Mon 28: ... 4/9°C, light rain in the morning (2 mm), gusts 40 km/h` shape, with commas between the parts. "
@@ -292,11 +312,14 @@ def build_issue(forecasts, days):
         "Anything you add on other lines is fine."
     ]
     for city, data in forecasts:
-        parts.append(f"## {city['name']}\n\n```text\n{message(city, data, days)}\n```")
+        parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
         parts.append("**Look at these first**\n\n" + "\n".join(f"- {c}" for c in checks(data, days)))
-        tables = "\n\n".join([timing_table(data, days), *(table(data, key, days) for key in VARS)])
+        if stamp:
+            for kind, alt in (("rain", "rain timing in each model"), ("spread", "every model, each day")):
+                parts.append(f"![{city['name']}: {alt}](../blob/main/data/charts/{urllib.parse.quote(chart_name(stamp, city, kind))}?raw=true)")
+        tables = "\n\n".join([*([] if stamp else [timing_table(data, days)]), *(table(data, key, days) for key in VARS)])
         parts.append(
-            f"<details><summary>All models for {city['name']}</summary>\n\n"
+            f"<details><summary>Exact numbers for {city['name']}</summary>\n\n"
             f"[Compare on meteoblue]({city['meteoblue']})\n\n{tables}\n\n</details>"
         )
     guide = ["| Model | Votes: days 0-1 / 2-4 / 5+ | Strengths and limits | Basis |", "|---|---|---|---|"]
@@ -305,13 +328,22 @@ def build_issue(forecasts, days):
     return "\n\n".join(parts)
 
 
-def draft():
+def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
     first = 0 if now.hour < 12 else 1  # after noon, today is mostly over
     forecasts = [(city, fetch(city)) for city in CONFIG["cities"]]
     save("raw", now.date().isoformat(), {"fetched": now.isoformat(timespec="minutes"), "cities": {c["name"]: d for c, d in forecasts}})
+    days, stamp = range(first, first + SHOWN_DAYS), None
+    if charts:
+        try:
+            from charts import draw
+
+            draw(forecasts, days, f"{now:%Y-%m-%d-%H%M}")
+            stamp = f"{now:%Y-%m-%d-%H%M}"  # time in the name, or a second run the same day shows the old image
+        except Exception as error:  # a draft without charts is still useful
+            print(f"::warning::No charts: {error!r}")
     # ponytail: one issue body holds 65,536 characters, about 7 cities; split per city after that
-    (ROOT / "draft.md").write_text(build_issue(forecasts, range(first, first + SHOWN_DAYS)), encoding="utf-8")
+    (ROOT / "draft.md").write_text(build_issue(forecasts, days, stamp), encoding="utf-8")
 
 
 def parse_rain(rest):
@@ -359,8 +391,8 @@ def save(kind, day, content):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["draft"]:
-        draft()
+    if sys.argv[1:] in (["draft"], ["draft", "charts"]):
+        draft(charts="charts" in sys.argv)
     elif len(sys.argv) == 4 and sys.argv[1] == "final":
         final(sys.argv[2], sys.argv[3])
     else:

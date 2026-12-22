@@ -26,18 +26,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: python3 test_forecast.py
-      - run: python3 forecast.py draft
-      - name: Open draft issue
+      - name: Decide whether to open an issue
+        id: issue
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" = workflow_dispatch ] || [ "$(date +%u)" = 7 ]; then
-            gh label create forecast --force
-            gh issue create --title "Forecast $(TZ=Europe/Paris date +%F)" --label forecast --assignee "$GITHUB_REPOSITORY_OWNER" --body-file draft.md
-          fi
-      - name: Store model data in the repository
+          if [ "$EVENT" = workflow_dispatch ] || [ "$(date +%u)" = 7 ]; then echo "open=charts" >> "$GITHUB_OUTPUT"; fi
+      - name: Install the chart library
+        if: steps.issue.outputs.open
+        continue-on-error: true # without it, the issue has tables only
+        run: python3 -m pip install --quiet --break-system-packages matplotlib==3.11.2
+      - run: python3 forecast.py draft ${{ steps.issue.outputs.open }}
+      - name: Store model data and charts in the repository # before the issue, which shows the charts from there
         if: ${{ !cancelled() }}
         run: 'bash save.sh "data: models"'
+      - name: Open draft issue
+        if: ${{ !cancelled() && steps.issue.outputs.open && hashFiles('draft.md') != '' }}
+        run: |
+          gh label create forecast --force
+          gh issue create --title "Forecast $(TZ=Europe/Paris date +%F)" --label forecast --assignee "$GITHUB_REPOSITORY_OWNER" --body-file draft.md
 
   final:
     # Only someone with triage or write access can add the label, so strangers cannot trigger this

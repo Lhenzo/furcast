@@ -41,6 +41,16 @@ assert days["2026-12-29"]["rain"] == 0
 assert f.parse_rain(", rain 2 mm, gusts 40 km/h")["rain"] == 2  # issues opened before rain was in words
 assert f.parse_rain(", dry in the morning, heavy showers in the afternoon")["when"] == ["afternoon"]
 
+# Title gives the dates, with both months when the week crosses one
+assert f.title("2026-12-23", "2026-12-29") == "Wed 23 to Tue 29 December"
+assert body.count("*Mon 28 December to Sun 3 January*") == 1
+
+# With charts, the images replace the timing table and the message is still read back
+drawn = f.build_issue([({"name": "Saint Malo", "meteoblue": ""}, fake(lambda m: 0))], range(1, 8), "2026-12-27-1523")
+assert "(../blob/main/data/charts/2026-12-27-1523-Saint-Malo-rain.png?raw=true)" in drawn
+assert "**Rain timing**" not in drawn and "**Rain timing**" in body
+assert len(f.parse_final(drawn, date(2026, 12, 27))["Saint Malo"]["days"]) == 7
+
 # Hourly rain is stamped at the end of the hour: 1 mm at 03:00 fell before 03:00, so it is in the first block
 hours = [0] * 24
 hours[3] = 1
@@ -53,7 +63,7 @@ def seven(hours):
     data["rain1h"] = {m["id"]: ([7 / len(hours) if h in hours else 0 for h in range(24)] * 8)[:-1] for m in f.MODELS}
     return data
 for hours, words in (([8], "heavy rain in the morning (7 mm)"), (range(12, 19), "moderate rain in the afternoon and evening (7 mm)")):
-    line = f.message(city, seven(hours), range(1, 8))
+    line = f.message(seven(hours), range(1, 8))
     assert line.count(words) == 7, line
 three = f.rain_text(seven([1, 8, 14]), 1, {"wet": 0.5, "tmax": 9, "unsure": True})
 assert three == "maybe moderate rain in the early hours and morning and afternoon (7 mm)", three
@@ -77,7 +87,7 @@ for m in f.MODELS:
     night["rain1h"][m["id"]] = [4 if n == block * 3 else 0 for n in range(191)]
     before = not before
 assert [d for d, _ in f.midnight_rain(night, range(1, 8))] == [3]
-text = f.message(city, night, range(1, 8))
+text = f.message(night, range(1, 8))
 assert "Night of Wed 30 to Thu 31: rain likely" in text
 assert "Wed 30 21:00 to Thu 31 00:00 (4.0 mm, max 4.0 mm/h)" in f.timing_table(night, range(1, 8))
 short = fake(lambda m: 0)
