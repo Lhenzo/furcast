@@ -1,6 +1,6 @@
 # Weather forecast drafts
 
-Fetches 20 weather models for Paris, Bruxelles and London, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with every model's numbers. You correct it, paste it to WhatsApp, and close the issue.
+Fetches 20 weather models for Paris, Bruxelles, London and Nice, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with every model's numbers. You correct it, paste it to WhatsApp, and close the issue.
 
 ## Each week
 
@@ -15,7 +15,7 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 
 | Path | Content | When |
 |---|---|---|
-| `data/raw/<date>.json` | Every model's forecast, with rain per 3 hours, about 29 KB a day | Daily |
+| `data/raw/<date>.json` | Every model's forecast, with rain per 3 hours, about 38 KB a day | Daily |
 | `data/final/<date>.json` | Your edited message and its numbers | When you close the issue |
 
 ## Change it

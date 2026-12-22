@@ -20,6 +20,13 @@ lon = -0.1257
 tz = "Europe/London"
 meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/london_united-kingdom_2643743"
 
+[[cities]]
+name = "Nice"
+lat = 43.7031
+lon = 7.2661
+tz = "Europe/Paris"
+meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/nice_france_2990440"
+
 # weight = votes in the draft for [today and tomorrow, days 2 to 4, days 5 and later].
 # Weights are a starting guess: change them when the scorecard says so.
 # Models from one family repeat each other, so they share votes instead of each getting full weight.
@@ -80,7 +87,7 @@ name = "ICON-CH1 1 km"
 fine = true
 weight = [1, 0, 0]
 basis = "general"
-note = "Swiss model, Paris only and near the edge of its area. About 33 h long."
+note = "Swiss model, Paris (near the edge of its area) and Nice only. About 33 h long."
 
 [[models]]
 id = "meteoswiss_icon_ch2"
@@ -88,7 +95,7 @@ name = "ICON-CH2 2 km"
 fine = true
 weight = [1, 1, 0]
 basis = "general"
-note = "Swiss model, Paris only. Only fine model that reaches 5 days, but shower detail fades after day 2."
+note = "Swiss model, Paris and Nice only. Only fine model that reaches 5 days, but shower detail fades after day 2."
 
 [[models]]
 id = "meteofrance_arpege_europe"
