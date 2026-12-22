@@ -2,14 +2,17 @@
 
 python forecast.py draft          fetch models, save data/raw/<date>.json, write draft.md
 python forecast.py draft charts   same, plus charts in data/charts (needs matplotlib)
+CITIES="Lyon, Nice" python forecast.py draft   only these cities, from config.toml or anywhere else
 python forecast.py final BODY.md DATE   save the edited issue text to data/final/<date>.json
 """
 
 import json
+import os
 import re
 import sys
 import time
 import tomllib
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -35,9 +38,47 @@ VARS = {  # name: (Open-Meteo variable, table title)
 LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 
 
+def get_json(url, query):
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(f"{url}?{urllib.parse.urlencode(query)}", timeout=60) as r:
+                return json.load(r)
+        except OSError:  # includes HTTP errors and timeouts
+            if attempt == 2:
+                raise
+            time.sleep(20)
+
+
+def search(name):
+    """Look up a city that is not in config.toml. Open-Meteo puts the best known match first."""
+    found = get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 1}).get("results")
+    if not found:
+        raise SystemExit(f"City not found: {name}. Check the spelling.")
+    place = found[0]
+    link = f"{place['name']}_{place.get('country', '')}_{place['id']}".lower().replace(" ", "-")
+    link = unicodedata.normalize("NFKD", link).encode("ascii", "ignore").decode()
+    return {
+        "name": place["name"],
+        "lat": place["latitude"],
+        "lon": place["longitude"],
+        "tz": place["timezone"],
+        "meteoblue": f"https://www.meteoblue.com/en/weather/forecast/multimodel/{link}",
+        "found": ", ".join(place[k] for k in ("name", "admin1", "country") if place.get(k)),
+    }
+
+
+def pick_cities(names):
+    """Cities for a comma-separated list. An empty list means all of config.toml."""
+    known = {c["name"].casefold(): c for c in CONFIG["cities"]}
+    names = [n.strip() for n in names.split(",") if n.strip()]
+    picked = [known.get(n.casefold()) or search(n) for n in names]
+    return list({c["name"]: c for c in picked}.values()) or CONFIG["cities"]
+
+
 def fetch(city):
     """Return {"days": [...], "rain": {model id: [...]}, ...} for one city."""
-    query = urllib.parse.urlencode(
+    reply = get_json(
+        "https://api.open-meteo.com/v1/forecast",
         {
             "latitude": city["lat"],
             "longitude": city["lon"],
@@ -46,17 +87,8 @@ def fetch(city):
             "daily": ",".join(v for v, _ in VARS.values()),
             "hourly": "precipitation",
             "models": ",".join(m["id"] for m in MODELS),
-        }
+        },
     )
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(f"https://api.open-meteo.com/v1/forecast?{query}", timeout=60) as r:
-                reply = json.load(r)
-            break
-        except OSError:  # includes HTTP errors and timeouts
-            if attempt == 2:
-                raise
-            time.sleep(20)
     daily, hourly = reply["daily"], reply["hourly"]
     out = {"days": daily["time"], "rain3h": {}, "rain1h": {}}
     for m in MODELS:
@@ -313,6 +345,8 @@ def build_issue(forecasts, days, stamp=None):
     ]
     for city, data in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
+        if "found" in city:
+            parts.append(f"Place found: **{city['found']}**. If that is the wrong one, add yours to `config.toml` with its coordinates.")
         parts.append("**Look at these first**\n\n" + "\n".join(f"- {c}" for c in checks(data, days)))
         if stamp:
             for kind, alt in (("rain", "rain timing in each model"), ("spread", "every model, each day")):
@@ -331,8 +365,8 @@ def build_issue(forecasts, days, stamp=None):
 def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
     first = 0 if now.hour < 12 else 1  # after noon, today is mostly over
-    forecasts = [(city, fetch(city)) for city in CONFIG["cities"]]
-    save("raw", now.date().isoformat(), {"fetched": now.isoformat(timespec="minutes"), "cities": {c["name"]: d for c, d in forecasts}})
+    forecasts = [(city, fetch(city)) for city in pick_cities(os.environ.get("CITIES", ""))]
+    save("raw", now.date().isoformat(), {c["name"]: {"fetched": now.isoformat(timespec="minutes"), **d} for c, d in forecasts})
     days, stamp = range(first, first + SHOWN_DAYS), None
     if charts:
         try:
@@ -379,14 +413,17 @@ def final(body_file, day):
     cities = parse_final(Path(body_file).read_text(encoding="utf-8"), date.fromisoformat(day))
     if not cities:
         raise SystemExit("No forecast text block found: nothing saved.")
-    save("final", day, {"cities": cities})
+    save("final", day, cities)
     for name, c in cities.items():
         print(f"- {name}: {len(c['days'])}/{SHOWN_DAYS} days readable for the scorecard")
 
 
-def save(kind, day, content):
+def save(kind, day, cities):
+    """Cities saved earlier that day and not in this run are kept."""
     path = ROOT / "data" / kind / f"{day}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
+    content = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"cities": {}}
+    content["cities"].update(cities)
     path.write_text(json.dumps(content, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 

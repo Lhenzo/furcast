@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "23 14 * * *" # daily, UTC. Saves model data; Sunday also opens the draft issue
   workflow_dispatch: # "Run workflow" button: opens a draft issue any day
+    inputs:
+      cities:
+        description: 'Only these cities, separated by commas (empty: all of config.toml)'
+        type: string
   issues:
     types: [closed] # saves your edited version
 
@@ -25,6 +29,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main # latest version, or a run that waited for another one would clash with its data
       - run: python3 test_forecast.py
       - name: Decide whether to open an issue
         id: issue
@@ -37,14 +43,18 @@ jobs:
         continue-on-error: true # without it, the issue has tables only
         run: python3 -m pip install --quiet --break-system-packages matplotlib==3.11.2
       - run: python3 forecast.py draft ${{ steps.issue.outputs.open }}
+        env:
+          CITIES: ${{ inputs.cities }}
       - name: Store model data and charts in the repository # before the issue, which shows the charts from there
         if: ${{ !cancelled() }}
         run: 'bash save.sh "data: models"'
       - name: Open draft issue
         if: ${{ !cancelled() && steps.issue.outputs.open && hashFiles('draft.md') != '' }}
+        env:
+          CITIES: ${{ inputs.cities }}
         run: |
           gh label create forecast --force
-          gh issue create --title "Forecast $(TZ=Europe/Paris date +%F)" --label forecast --assignee "$GITHUB_REPOSITORY_OWNER" --body-file draft.md
+          gh issue create --title "Forecast $(TZ=Europe/Paris date +%F)${CITIES:+ ($CITIES)}" --label forecast --assignee "$GITHUB_REPOSITORY_OWNER" --body-file draft.md
 
   final:
     # Only someone with triage or write access can add the label, so strangers cannot trigger this
@@ -56,8 +66,11 @@ jobs:
       TITLE: ${{ github.event.issue.title }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main # latest version, or a run that waited for another one would clash with its data
       - run: |
           gh issue view "$NUMBER" --json body --jq .body > body.md
-          python3 forecast.py final body.md "${TITLE#Forecast }" > result.md
+          DAY="${TITLE#Forecast }"
+          python3 forecast.py final body.md "${DAY:0:10}" > result.md
       - run: 'bash save.sh "data: final forecast"'
       - run: gh issue comment "$NUMBER" --body-file result.md

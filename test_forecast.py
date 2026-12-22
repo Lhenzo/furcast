@@ -1,6 +1,9 @@
 """Run with: python3 test_forecast.py"""
 
+import json
+import tempfile
 from datetime import date, timedelta
+from pathlib import Path
 
 import forecast as f
 
@@ -94,4 +97,15 @@ short = fake(lambda m: 0)
 short["rain3h"] = {f.MODELS[0]["id"]: [0] * 20 + [None] * 44}
 assert "dry, no data after Tue 29 12:00" in f.timing_table(short, range(1, 8))
 assert len(f.parse_final(f.build_issue([(city, night)], range(1, 8)), date(2026, 12, 27))["Paris"]["days"]) == 7
+
+# One-shot list: any case or spacing, no doubles, empty means every city of config.toml
+assert [c["name"] for c in f.pick_cities(" nice,PARIS , Nice,")] == ["Nice", "Paris"]
+assert f.pick_cities(" ") == f.CONFIG["cities"]
+
+# A run for one city keeps the others saved that day
+with tempfile.TemporaryDirectory() as folder:
+    f.ROOT = Path(folder)
+    f.save("raw", "2026-12-27", {"Paris": 1, "Nice": 1})
+    f.save("raw", "2026-12-27", {"Nice": 2})
+    assert json.loads((f.ROOT / "data/raw/2026-12-27.json").read_text())["cities"] == {"Paris": 1, "Nice": 2}
 print("ok")
