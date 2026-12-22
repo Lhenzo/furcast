@@ -1,0 +1,56 @@
+name: forecast
+
+on:
+  schedule:
+    - cron: "23 14 * * *" # daily, UTC. Saves model data; Sunday also opens the draft issue
+  workflow_dispatch: # "Run workflow" button: opens a draft issue any day
+  issues:
+    types: [closed] # saves your edited version
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: forecast
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  draft:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 test_forecast.py
+      - run: python3 forecast.py draft
+      - name: Open draft issue
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] || [ "$(date +%u)" = 7 ]; then
+            gh label create forecast --force
+            gh issue create --title "Forecast $(TZ=Europe/Paris date +%F)" --label forecast --assignee "$GITHUB_REPOSITORY_OWNER" --body-file draft.md
+          fi
+      - name: Store model data in the repository
+        if: ${{ !cancelled() }}
+        run: 'bash save.sh "data: models"'
+
+  final:
+    # Only someone with triage or write access can add the label, so strangers cannot trigger this
+    if: github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'forecast')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NUMBER: ${{ github.event.issue.number }}
+      TITLE: ${{ github.event.issue.title }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          gh issue view "$NUMBER" --json body --jq .body > body.md
+          python3 forecast.py final body.md "${TITLE#Forecast }" > result.md
+      - run: 'bash save.sh "data: final forecast"'
+      - run: gh issue comment "$NUMBER" --body-file result.md

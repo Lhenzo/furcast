@@ -1,0 +1,39 @@
+# Weather forecast drafts
+
+Fetches 20 weather models for Paris, Bruxelles and London, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with every model's numbers. You correct it, paste it to WhatsApp, and close the issue.
+
+## Each week
+
+1. Sunday afternoon, GitHub notifies you of a new issue "Forecast (date)". For any other day: Actions, forecast, Run workflow.
+2. Read "Look at these first", open the model tables, and edit the text blocks.
+3. Copy each block to its WhatsApp group.
+4. Close the issue. A comment confirms how many days were saved.
+
+## Where data is stored
+
+GitHub's machine is wiped after each run, so `save.sh` stores results in this repository:
+
+| Path | Content | When |
+|---|---|---|
+| `data/raw/<date>.json` | Every model's forecast, about 16 KB a day (6 MB a year) | Daily |
+| `data/final/<date>.json` | Your edited message and its numbers | When you close the issue |
+
+## Change it
+
+- Cities, models, votes and notes: `config.toml`.
+- Schedule: `.github/workflows/forecast.yml` (UTC).
+- Try it locally: `python3 forecast.py draft`, then open `draft.md`.
+
+## How the draft is made
+
+Each number is a weighted median of the models. Votes depend on how far ahead the day is: fine models (AROME, ICON-D2, UKV) lead for today and tomorrow, ECMWF leads later. ❓ means 30 to 70% of votes see at least 1 mm of rain.
+
+## Sources for model notes
+
+- AROME against ECMWF and ARPEGE: [Météo-France report, 2021](https://www.ecmwf.int/sites/default/files/elibrary/2021/81243-application-and-verification-ecmwf-products-2021-france_0.pdf). AROME "performs always better" than ECMWF HRES on a score combining gusts above 40 km/h and 6-hour rain. It covers France and is several years old.
+- ECMWF rain at a single point: [ECMWF user guide](https://confluence.ecmwf.int/x/9ZQlK).
+- ECMWF short-range rain and AIFS rain: [ECMWF Newsletter 187](https://www.ecmwf.int/en/newsletter/187/news/forecast-performance-2025).
+- ICON gusts and rain: DWD (2024) and COSMO (2019) slides, read only as search extracts, so weaker evidence.
+- Notes marked "yours" come from the forecaster's experience, "general" ones follow from mesh or model type. The scorecard will test both.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0, free for non-commercial use. UK Met Office data is CC BY-SA 4.0.

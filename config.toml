@@ -1,0 +1,187 @@
+# Add a city: copy one block. meteoblue is only a link shown in the issue.
+[[cities]]
+name = "Paris"
+lat = 48.8534
+lon = 2.3488
+tz = "Europe/Paris"
+meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/paris_france_2988507"
+
+[[cities]]
+name = "Bruxelles"
+lat = 50.8504
+lon = 4.3488
+tz = "Europe/Brussels"
+meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/brussels_belgium_2800866"
+
+[[cities]]
+name = "London"
+lat = 51.5085
+lon = -0.1257
+tz = "Europe/London"
+meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/london_united-kingdom_2643743"
+
+# weight = votes in the draft for [today and tomorrow, days 2 to 4, days 5 and later].
+# Weights are a starting guess: change them when the scorecard says so.
+# Models from one family repeat each other, so they share votes instead of each getting full weight.
+# fine = true: mesh of about 5 km or less, simulates showers instead of estimating them.
+# basis: "documented" (source in README), "yours" (your experience, to be tested), "general" (follows from mesh or type).
+
+[[models]]
+id = "meteofrance_arome_france_hd"
+name = "AROME HD 1.5 km"
+fine = true
+weight = [3, 0, 0]
+basis = "documented"
+note = "First choice for rain and gusts today and tomorrow. Beat ECMWF on both in Météo-France's comparison. Showers can still land in the wrong place or hour."
+
+[[models]]
+id = "meteofrance_arome_france"
+name = "AROME 2.5 km"
+fine = true
+weight = [1, 0, 0]
+basis = "documented"
+note = "Same model as AROME HD on a coarser grid: not an independent second opinion."
+
+[[models]]
+id = "dwd_icon_d2"
+name = "ICON-D2 2 km"
+fine = true
+weight = [2, 0, 0]
+basis = "documented"
+note = "Simulates showers. DWD reports average gusts too high, strongest gusts too low."
+
+[[models]]
+id = "ukmo_uk_deterministic_2km"
+name = "UKV 2 km"
+fine = true
+weight = [2, 0, 0]
+basis = "general"
+note = "UK Met Office fine model, built for UK and Ireland: look at it first for London."
+
+[[models]]
+id = "knmi_harmonie_arome_europe"
+name = "HARMONIE KNMI 5.5 km"
+fine = true
+weight = [1, 0, 0]
+basis = "general"
+note = "Dutch model, related to AROME. Useful for Bruxelles."
+
+[[models]]
+id = "dmi_harmonie_arome_europe"
+name = "HARMONIE DMI 2 km"
+fine = true
+weight = [1, 0, 0]
+basis = "general"
+note = "Danish model, related to AROME."
+
+[[models]]
+id = "meteoswiss_icon_ch1"
+name = "ICON-CH1 1 km"
+fine = true
+weight = [1, 0, 0]
+basis = "general"
+note = "Swiss model, Paris only and near the edge of its area. About 33 h long."
+
+[[models]]
+id = "meteoswiss_icon_ch2"
+name = "ICON-CH2 2 km"
+fine = true
+weight = [1, 1, 0]
+basis = "general"
+note = "Swiss model, Paris only. Only fine model that reaches 5 days, but shower detail fades after day 2."
+
+[[models]]
+id = "meteofrance_arpege_europe"
+name = "ARPEGE 11 km"
+fine = false
+weight = [1, 2, 0]
+basis = "documented"
+note = "Drives AROME at its edges, so they can be wrong together. Estimates showers instead of simulating them."
+
+[[models]]
+id = "dwd_icon_eu"
+name = "ICON-EU 6.5 km"
+fine = false
+weight = [1, 2, 1]
+basis = "yours"
+note = "You rate ICON for wind and rain. Published checks are mixed: light rain too often, strong gusts too rarely."
+
+[[models]]
+id = "dwd_icon_global"
+name = "ICON 13 km"
+fine = false
+weight = [0.5, 1, 2]
+basis = "yours"
+note = "Same family as ICON-EU, so its agreement counts for little before day 5."
+
+[[models]]
+id = "dwd_aicon_global_native"
+name = "AICON (AI)"
+fine = false
+weight = [0.5, 1, 1]
+basis = "general"
+note = "DWD's AI model. No gusts or clouds."
+
+[[models]]
+id = "ecmwf_ifs"
+name = "ECMWF IFS 9 km"
+fine = false
+weight = [1, 3, 3]
+basis = "documented"
+note = "Reference from day 3. Too much light rain and too little heavy rain at a single point; no lead over others for short-range rain."
+
+[[models]]
+id = "ecmwf_aifs025_single"
+name = "ECMWF AIFS (AI)"
+fine = false
+weight = [0.5, 2, 3]
+basis = "documented"
+note = "Medium range: ECMWF measures rain about 10% better than its physics model. No gusts."
+
+[[models]]
+id = "gfs_global"
+name = "GFS"
+fine = false
+weight = [0.5, 1, 2]
+basis = "yours"
+note = "You find it poor for short-range rain. Useful as an independent voice from day 4."
+
+[[models]]
+id = "ncep_aigfs025"
+name = "AIGFS (AI)"
+fine = false
+weight = [0.5, 1, 1]
+basis = "general"
+note = "NOAA's AI model. No gusts."
+
+[[models]]
+id = "ukmo_global_deterministic_10km"
+name = "UKMO global 10 km"
+fine = false
+weight = [1, 2, 2]
+basis = "general"
+note = "Independent global model, stops after 7 days."
+
+[[models]]
+id = "gem_global"
+name = "GEM 15 km"
+fine = false
+weight = [0.5, 1, 1]
+basis = "general"
+note = "Canadian global model: independent second opinion."
+
+[[models]]
+id = "jma_gsm"
+name = "JMA"
+fine = false
+weight = [0.5, 1, 1]
+basis = "general"
+note = "Japanese global model, coarse over Europe. No gusts."
+
+[[models]]
+id = "cma_grapes_global"
+name = "CMA"
+fine = false
+weight = [0.5, 0.5, 0.5]
+basis = "general"
+note = "Chinese global model: extra voice, low weight."
