@@ -20,6 +20,7 @@ CONFIG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 MODELS = CONFIG["models"]
 SHOWN_DAYS = 7
 WET_MM = 1.0
+BLOCK_WET_MM = 0.3  # rain in 3 hours that counts as "raining" in the timing table
 VARS = {  # name: (Open-Meteo variable, table title)
     "rain": ("precipitation_sum", "Rain (mm)"),
     "gust": ("wind_gusts_10m_max", "Max gust (km/h)"),
@@ -41,19 +42,25 @@ def fetch(city):
             "timezone": city["tz"],
             "forecast_days": SHOWN_DAYS + 1,
             "daily": ",".join(v for v, _ in VARS.values()),
+            "hourly": "precipitation",
             "models": ",".join(m["id"] for m in MODELS),
         }
     )
     for attempt in range(3):
         try:
             with urllib.request.urlopen(f"https://api.open-meteo.com/v1/forecast?{query}", timeout=60) as r:
-                daily = json.load(r)["daily"]
+                reply = json.load(r)
             break
         except OSError:  # includes HTTP errors and timeouts
             if attempt == 2:
                 raise
             time.sleep(20)
-    out = {"days": daily["time"]}
+    daily, hourly = reply["daily"], reply["hourly"]
+    out = {"days": daily["time"], "rain3h": {}}
+    for m in MODELS:
+        blocks = three_hours(hourly.get(f"precipitation_{m['id']}") or [])
+        if any(b is not None for b in blocks):
+            out["rain3h"][m["id"]] = blocks
     for key, (var, _) in VARS.items():
         out[key] = {}
         for m in MODELS:
@@ -65,6 +72,15 @@ def fetch(city):
     if len(out["rain"]) < 5:
         raise RuntimeError(f"{city['name']}: only {len(out['rain'])} models returned data")
     return out
+
+
+def three_hours(hours):
+    """Rain per 3 hours from midnight. Open-Meteo stamps an hour of rain at its end, hence the shift by one."""
+    blocks = []
+    for i in range(1, len(hours) + 1, 3):
+        known = [max(0, v) for v in hours[i : i + 3] if v is not None]
+        blocks.append(round(sum(known), 1) if len(known) >= 2 else None)
+    return blocks
 
 
 def votes(data, key, day):
@@ -91,6 +107,27 @@ def weighted_median(pairs):
 def wet_share(found):
     total = sum(w for _, w, _ in found)
     return sum(w for v, w, _ in found if v >= WET_MM) / total if total else 0
+
+
+def night_votes(data, day):
+    """Like `votes`, for rain from 18:00 on `day` to 06:00 the next morning."""
+    found = []
+    for _, weight, m in votes(data, "rain", day + 1):
+        blocks = data["rain3h"].get(m["id"], [])[day * 8 + 6 : day * 8 + 10]
+        if len(blocks) == 4 and None not in blocks:
+            found.append((sum(blocks), weight, m))
+    return found
+
+
+def midnight_rain(data, days):
+    """Nights where rain looks unsure on each day only because midnight cuts it in two: [(day, share of votes)]."""
+    out = []
+    for d in days[:-1]:
+        by_day = [wet_share(votes(data, "rain", n)) for n in (d, d + 1)]
+        night = wet_share(night_votes(data, d))
+        if night >= 0.6 and night >= max(by_day) + 0.1 and any(0.3 <= s <= 0.7 for s in by_day):
+            out.append((d, night))
+    return out
 
 
 def summary(data, day):
@@ -121,6 +158,8 @@ def message(city, data, days):
             f"{label(data['days'][d])}: {icon(s)} {round(s['tmin'])}/{round(s['tmax'])}°C, "
             f"rain {s['rain']:.0f} mm{gust}{' ❓' if s['unsure'] else ''}"
         )
+    for d, _ in midnight_rain(data, days):
+        lines += ["", f"🌙 Night of {label(data['days'][d])} to {label(data['days'][d + 1])}: rain likely, exact hours still unsure"]
     lines += ["", "❓ = models disagree on rain", "Personal forecast, not an official warning. Data: Open-Meteo.com"]
     return "\n".join(lines)
 
@@ -128,6 +167,11 @@ def message(city, data, days):
 def checks(data, days):
     """Days that deserve a human look, from the known limits of the models."""
     out = []
+    for d, share in midnight_rain(data, days):
+        out.append(
+            f"**Night of {label(data['days'][d])} to {label(data['days'][d + 1])}**: {share:.0%} of weighted votes see rain "
+            "between 18:00 and 06:00. Midnight splits it over two days, so the doubt is more about when than if. See Rain timing."
+        )
     for d in days:
         day, rain = label(data["days"][d]), votes(data, "rain", d)
         fine = [v for v in rain if v[2]["fine"]]
@@ -163,6 +207,35 @@ def table(data, key, days):
     return "\n".join(rows)
 
 
+def timing_table(data, days):
+    """When each model has rain, one row per model."""
+    rows = ["**Rain timing** (local time, 3-hour steps)", "", "| Model | Rain periods |", "|---|---|"]
+
+    def moment(block):
+        day, hour = divmod(block * 3, 24)
+        if day == len(data["days"]):
+            return "end"
+        return f"{label(data['days'][day])} {hour:02}:00"
+
+    for m in MODELS:
+        blocks = data["rain3h"].get(m["id"])
+        if not blocks or all(b is None for b in blocks[days[0] * 8 :]):
+            continue
+        periods, start = [], None
+        for i in range(days[0] * 8, len(blocks) + 1):
+            wet = i < len(blocks) and blocks[i] is not None and blocks[i] >= BLOCK_WET_MM
+            if wet and start is None:
+                start = i
+            elif not wet and start is not None:
+                periods.append(f"{moment(start)} to {moment(i)} ({sum(blocks[start:i]):.1f} mm)")
+                start = None
+        reach = max(i for i, b in enumerate(blocks) if b is not None) + 1
+        if reach <= days[-1] * 8:  # say so, or a short model looks like a dry forecast
+            periods.append(f"{'then ' if periods else 'dry, '}no data after {moment(reach)}")
+        rows.append(f"| {m['name']} | {'<br>'.join(periods) or 'dry'} |")
+    return "\n".join(rows)
+
+
 def build_issue(forecasts, days):
     parts = [
         "Edit the text blocks (pencil or `...` then Edit), copy each one to WhatsApp, then **close this issue**: "
@@ -172,7 +245,7 @@ def build_issue(forecasts, days):
     for city, data in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(city, data, days)}\n```")
         parts.append("**Look at these first**\n\n" + "\n".join(f"- {c}" for c in checks(data, days)))
-        tables = "\n\n".join(table(data, key, days) for key in VARS)
+        tables = "\n\n".join([timing_table(data, days), *(table(data, key, days) for key in VARS)])
         parts.append(
             f"<details><summary>All models for {city['name']}</summary>\n\n"
             f"[Compare on meteoblue]({city['meteoblue']})\n\n{tables}\n\n</details>"

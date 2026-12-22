@@ -15,7 +15,7 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 
 | Path | Content | When |
 |---|---|---|
-| `data/raw/<date>.json` | Every model's forecast, about 16 KB a day (6 MB a year) | Daily |
+| `data/raw/<date>.json` | Every model's forecast, with rain per 3 hours, about 29 KB a day | Daily |
 | `data/final/<date>.json` | Your edited message and its numbers | When you close the issue |
 
 ## Change it
@@ -26,7 +26,7 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 
 ## How the draft is made
 
-Each number is a weighted median of the models. Votes depend on how far ahead the day is: fine models (AROME, ICON-D2, UKV) lead for today and tomorrow, ECMWF leads later. ❓ means 30 to 70% of votes see at least 1 mm of rain.
+Each number is a weighted median of the models. Votes depend on how far ahead the day is: fine models (AROME, ICON-D2, UKV) lead for today and tomorrow, ECMWF leads later. ❓ means 30 to 70% of votes see at least 1 mm of rain. 🌙 means rain is likely overnight but midnight splits it, so each day alone looks unsure.
 
 ## Sources for model notes
 
