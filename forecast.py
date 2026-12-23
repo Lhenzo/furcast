@@ -26,8 +26,16 @@ SHOWN_DAYS = 7
 WET_MM = 1.0
 BLOCK_WET_MM = 0.3  # rain in 3 hours that counts as "raining" in the timing table
 PART_WET_MM = 0.5  # rain in 6 hours that counts as "raining" in the message
-MODERATE, HEAVY = 1, 4  # mm in the wettest hour. Agencies disagree on the limits: tune them
-PARTS = ("early hours", "morning", "afternoon", "evening")  # 6 hours each, from midnight
+MODERATE, HEAVY = (
+    1,
+    4,
+)  # mm in the wettest hour. Agencies disagree on the limits: tune them
+PARTS = (
+    "early hours",
+    "morning",
+    "afternoon",
+    "evening",
+)  # 6 hours each, from midnight
 VARS = {  # name: (Open-Meteo variable, table title)
     "rain": ("precipitation_sum", "Rain (mm)"),
     "gust": ("wind_gusts_10m_max", "Max gust (km/h)"),
@@ -41,7 +49,9 @@ LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 def get_json(url, query):
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(f"{url}?{urllib.parse.urlencode(query)}", timeout=60) as r:
+            with urllib.request.urlopen(
+                f"{url}?{urllib.parse.urlencode(query)}", timeout=60
+            ) as r:
                 return json.load(r)
         except OSError:  # includes HTTP errors and timeouts
             if attempt == 2:
@@ -51,11 +61,15 @@ def get_json(url, query):
 
 def search(name):
     """Look up a city that is not in config.toml. Open-Meteo puts the best known match first."""
-    found = get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 1}).get("results")
+    found = get_json(
+        "https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 1}
+    ).get("results")
     if not found:
         raise SystemExit(f"City not found: {name}. Check the spelling.")
     place = found[0]
-    link = f"{place['name']}_{place.get('country', '')}_{place['id']}".lower().replace(" ", "-")
+    link = f"{place['name']}_{place.get('country', '')}_{place['id']}".lower().replace(
+        " ", "-"
+    )
     link = unicodedata.normalize("NFKD", link).encode("ascii", "ignore").decode()
     return {
         "name": place["name"],
@@ -63,7 +77,9 @@ def search(name):
         "lon": place["longitude"],
         "tz": place["timezone"],
         "meteoblue": f"https://www.meteoblue.com/en/weather/forecast/multimodel/{link}",
-        "found": ", ".join(place[k] for k in ("name", "admin1", "country") if place.get(k)),
+        "found": ", ".join(
+            place[k] for k in ("name", "admin1", "country") if place.get(k)
+        ),
     }
 
 
@@ -97,7 +113,9 @@ def fetch(city):
         if any(b is not None for b in blocks):
             out["rain3h"][m["id"]] = blocks
             # same shift as `three_hours`: item 0 is the rain from 00:00 to 01:00
-            out["rain1h"][m["id"]] = [None if v is None else max(0, v) for v in hours[1:]]
+            out["rain1h"][m["id"]] = [
+                None if v is None else max(0, v) for v in hours[1:]
+            ]
     for key, (var, _) in VARS.items():
         out[key] = {}
         for m in MODELS:
@@ -107,7 +125,9 @@ def fetch(city):
                     values = [None if v is None else max(0, v) for v in values]
                 out[key][m["id"]] = values
     if len(out["rain"]) < 5:
-        raise RuntimeError(f"{city['name']}: only {len(out['rain'])} models returned data")
+        raise RuntimeError(
+            f"{city['name']}: only {len(out['rain'])} models returned data"
+        )
     out["temp6h"] = [day_temperatures(hourly, day) for day in range(len(out["days"]))]
     out["gust6h"] = [day_gusts(hourly, day) for day in range(len(out["days"]))]
     return out
@@ -117,20 +137,35 @@ def day_temperatures(hourly, day):
     """Average temperature in each of the PARTS of a day: weighted median of the models."""
     found = []
     for m in MODELS:
-        hours = (hourly.get(f"temperature_2m_{m['id']}") or [])[day * 24 : day * 24 + 24]
+        hours = (hourly.get(f"temperature_2m_{m['id']}") or [])[
+            day * 24 : day * 24 + 24
+        ]
         if len(hours) == 24 and None not in hours and m["weight"][band(day)]:
             found.append((hours, m["weight"][band(day)]))
     parts = range(0, 24, 6)
-    return [round(weighted_median([(sum(h[p : p + 6]) / 6, w) for h, w in found]), 1) for p in parts] if found else None
+    return (
+        [
+            round(weighted_median([(sum(h[p : p + 6]) / 6, w) for h, w in found]), 1)
+            for p in parts
+        ]
+        if found
+        else None
+    )
 
 
 def day_gusts(hourly, day):
     """Strongest gust in each of the PARTS of a day: weighted median of the models."""
     parts = []
-    for p in range(day * 24 + 1, day * 24 + 25, 6):  # an hour of gusts is stamped at its end, like rain
+    for p in range(
+        day * 24 + 1, day * 24 + 25, 6
+    ):  # an hour of gusts is stamped at its end, like rain
         found = []
         for m in MODELS:
-            hours = [v for v in (hourly.get(f"wind_gusts_10m_{m['id']}") or [])[p : p + 6] if v is not None]
+            hours = [
+                v
+                for v in (hourly.get(f"wind_gusts_10m_{m['id']}") or [])[p : p + 6]
+                if v is not None
+            ]
             if len(hours) >= 5 and m["weight"][band(day)]:
                 found.append((max(hours), m["weight"][band(day)]))
         parts.append(round(weighted_median(found)) if found else None)
@@ -196,7 +231,11 @@ def midnight_rain(data, days):
     for d in days[:-1]:
         by_day = [wet_share(votes(data, "rain", n)) for n in (d, d + 1)]
         night = wet_share(night_votes(data, d))
-        if night >= 0.6 and night >= max(by_day) + 0.1 and any(0.3 <= s <= 0.7 for s in by_day):
+        if (
+            night >= 0.6
+            and night >= max(by_day) + 0.1
+            and any(0.3 <= s <= 0.7 for s in by_day)
+        ):
             out.append((d, night))
     return out
 
@@ -209,7 +248,9 @@ def rain_detail(data, day):
             continue
         amounts.append((mm, weight))
         hours = data["rain1h"].get(m["id"], [])[day * 24 : day * 24 + 24]
-        if sum(h is not None for h in hours) < 23:  # the very last hour of the forecast is never known
+        if (
+            sum(h is not None for h in hours) < 23
+        ):  # the very last hour of the forecast is never known
             continue
         hours = [h or 0 for h in hours]
         peaks.append((max(hours), weight))
@@ -219,8 +260,14 @@ def rain_detail(data, day):
                 wet_parts[p] += weight
     if not amounts:
         return None
-    when = [name for name, weight in zip(PARTS, wet_parts) if total and weight >= total / 2]
-    return {"mm": weighted_median(amounts), "peak": weighted_median(peaks), "when": when}
+    when = [
+        name for name, weight in zip(PARTS, wet_parts) if total and weight >= total / 2
+    ]
+    return {
+        "mm": weighted_median(amounts),
+        "peak": weighted_median(peaks),
+        "when": when,
+    }
 
 
 def rain_text(data, day, s):
@@ -228,7 +275,9 @@ def rain_text(data, day, s):
     if s["wet"] < 0.3:
         return "dry"
     r = rain_detail(data, day)
-    if s["tmax"] <= 1:  # same guess as `icon`; mm per hour of water says little about snow
+    if (
+        s["tmax"] <= 1
+    ):  # same guess as `icon`; mm per hour of water says little about snow
         kind = "snow"
     elif r["peak"] is None:
         kind = "rain"
@@ -239,8 +288,15 @@ def rain_text(data, day, s):
     elif len(r["when"]) == len(PARTS):
         when = " all day"
     else:
-        when = " in the " + ", ".join(r["when"][:-1]) + (" and " if r["when"][1:] else "") + r["when"][-1]
-        when = when.replace(", ", " and ")  # a comma would end the rain part when the issue is read back
+        when = (
+            " in the "
+            + ", ".join(r["when"][:-1])
+            + (" and " if r["when"][1:] else "")
+            + r["when"][-1]
+        )
+        when = when.replace(
+            ", ", " and "
+        )  # a comma would end the rain part when the issue is read back
     return f"{'maybe ' if s['unsure'] else ''}{kind}{when} ({r['mm']:.0f} mm)"
 
 
@@ -279,8 +335,15 @@ def message(data, days):
             f"{rain_text(data, d, s)}{gust}{' ❓' if s['unsure'] else ''}"
         )
     for d, _ in midnight_rain(data, days):
-        lines += ["", f"🌙 Night of {label(data['days'][d])} to {label(data['days'][d + 1])}: rain likely, exact hours still unsure"]
-    lines += ["", "❓ = models disagree on rain", "Personal forecast, not an official warning. Data: Open-Meteo.com"]
+        lines += [
+            "",
+            f"🌙 Night of {label(data['days'][d])} to {label(data['days'][d + 1])}: rain likely, exact hours still unsure",
+        ]
+    lines += [
+        "",
+        "❓ = models disagree on rain",
+        "Personal forecast, not an official warning. Data: Open-Meteo.com",
+    ]
     return "\n".join(lines)
 
 
@@ -296,21 +359,36 @@ def checks(data, days):
         day, rain = label(data["days"][d]), votes(data, "rain", d)
         fine = [v for v in rain if v[2]["fine"]]
         coarse = [v for v in rain if not v[2]["fine"]]
-        if d <= 1 and fine and coarse and abs(wet_share(fine) - wet_share(coarse)) >= 0.5:
+        if (
+            d <= 1
+            and fine
+            and coarse
+            and abs(wet_share(fine) - wet_share(coarse)) >= 0.5
+        ):
             wetter = "fine-mesh" if wet_share(fine) > wet_share(coarse) else "coarse"
-            out.append(f"**{day}**: only the {wetter} models see rain. At this range, lean towards the fine-mesh ones (AROME, ICON-D2, UKV).")
+            out.append(
+                f"**{day}**: only the {wetter} models see rain. At this range, lean towards the fine-mesh ones (AROME, ICON-D2, UKV)."
+            )
         elif summary(data, d)["unsure"]:
-            out.append(f"**{day}**: {wet_share(rain):.0%} of weighted votes see rain. Models split, your call.")
+            out.append(
+                f"**{day}**: {wet_share(rain):.0%} of weighted votes see rain. Models split, your call."
+            )
         for key, limit, unit in (("tmax", 5, "°C"), ("gust", 30, "km/h")):
             found = [v for v, _, _ in votes(data, key, d)]
             if found and max(found) - min(found) >= limit:
                 name = {"tmax": "max temperature", "gust": "gusts"}[key]
-                out.append(f"**{day}**: wide range for {name}, {min(found):.0f} to {max(found):.0f} {unit}.")
+                out.append(
+                    f"**{day}**: wide range for {name}, {min(found):.0f} to {max(found):.0f} {unit}."
+                )
     return out or ["Nothing unusual: models broadly agree."]
 
 
 def table(data, key, days):
-    rows = [f"**{VARS[key][1]}**", "", "| Model | " + " | ".join(label(data["days"][d]) for d in days) + " |"]
+    rows = [
+        f"**{VARS[key][1]}**",
+        "",
+        "| Model | " + " | ".join(label(data["days"][d]) for d in days) + " |",
+    ]
     rows.append("|---|" + "---:|" * len(days))
 
     def cell(v, bold=False):
@@ -319,17 +397,28 @@ def table(data, key, days):
         text = f"{v:.1f}" if key == "rain" else str(round(v))
         return f"**{text}**" if bold or (key == "rain" and v >= WET_MM) else text
 
-    rows.append("| **Draft** | " + " | ".join(cell(summary(data, d)[key], True) for d in days) + " |")
+    rows.append(
+        "| **Draft** | "
+        + " | ".join(cell(summary(data, d)[key], True) for d in days)
+        + " |"
+    )
     for m in MODELS:
         values = data[key].get(m["id"])
         if values and any(values[d] is not None for d in days):
-            rows.append(f"| {m['name']} | " + " | ".join(cell(values[d]) for d in days) + " |")
+            rows.append(
+                f"| {m['name']} | " + " | ".join(cell(values[d]) for d in days) + " |"
+            )
     return "\n".join(rows)
 
 
 def timing_table(data, days):
     """When each model has rain, one row per model."""
-    rows = ["**Rain timing** (local time, 3-hour steps)", "", "| Model | Rain periods |", "|---|---|"]
+    rows = [
+        "**Rain timing** (local time, 3-hour steps)",
+        "",
+        "| Model | Rain periods |",
+        "|---|---|",
+    ]
 
     def moment(block):
         day, hour = divmod(block * 3, 24)
@@ -343,16 +432,22 @@ def timing_table(data, days):
             continue
         periods, start = [], None
         for i in range(days[0] * 8, len(blocks) + 1):
-            wet = i < len(blocks) and blocks[i] is not None and blocks[i] >= BLOCK_WET_MM
+            wet = (
+                i < len(blocks) and blocks[i] is not None and blocks[i] >= BLOCK_WET_MM
+            )
             if wet and start is None:
                 start = i
             elif not wet and start is not None:
                 peak = max(h or 0 for h in data["rain1h"][m["id"]][start * 3 : i * 3])
-                periods.append(f"{moment(start)} to {moment(i)} ({sum(blocks[start:i]):.1f} mm, max {peak:.1f} mm/h)")
+                periods.append(
+                    f"{moment(start)} to {moment(i)} ({sum(blocks[start:i]):.1f} mm, max {peak:.1f} mm/h)"
+                )
                 start = None
         reach = max(i for i, b in enumerate(blocks) if b is not None) + 1
         if reach <= days[-1] * 8:  # say so, or a short model looks like a dry forecast
-            periods.append(f"{'then ' if periods else 'dry, '}no data after {moment(reach)}")
+            periods.append(
+                f"{'then ' if periods else 'dry, '}no data after {moment(reach)}"
+            )
         rows.append(f"| {m['name']} | {'<br>'.join(periods) or 'dry'} |")
     return "\n".join(rows)
 
@@ -376,27 +471,57 @@ def build_issue(forecasts, days, stamp=None):
     for city, data in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
         if "found" in city:
-            parts.append(f"Place found: **{city['found']}**. If that is the wrong one, add yours to `config.toml` with its coordinates.")
-        parts.append("**Look at these first**\n\n" + "\n".join(f"- {c}" for c in checks(data, days)))
+            parts.append(
+                f"Place found: **{city['found']}**. If that is the wrong one, add yours to `config.toml` with its coordinates."
+            )
+        parts.append(
+            "**Look at these first**\n\n"
+            + "\n".join(f"- {c}" for c in checks(data, days))
+        )
         if stamp:
-            for kind, alt in (("rain", "rain timing in each model"), ("spread", "every model, each day")):
+            for kind, alt in (
+                ("rain", "rain timing in each model"),
+                ("spread", "every model, each day"),
+            ):
                 parts.append(image(alt, stamp, city, kind))
-        tables = "\n\n".join([*([] if stamp else [timing_table(data, days)]), *(table(data, key, days) for key in VARS)])
+        tables = "\n\n".join([
+            *([] if stamp else [timing_table(data, days)]),
+            *(table(data, key, days) for key in VARS),
+        ])
         parts.append(
             f"<details><summary>Exact numbers for {city['name']}</summary>\n\n"
             f"[Compare on meteoblue]({city['meteoblue']})\n\n{tables}\n\n</details>"
         )
-    guide = ["| Model | Votes: days 0-1 / 2-4 / 5+ | Strengths and limits | Basis |", "|---|---|---|---|"]
-    guide += [f"| {m['name']} | {' / '.join(f'{w:g}' for w in m['weight'])} | {m['note']} | {m['basis']} |" for m in MODELS]
-    parts.append("<details><summary>Model guide</summary>\n\n" + "\n".join(guide) + "\n\n</details>")
+    guide = [
+        "| Model | Votes: days 0-1 / 2-4 / 5+ | Strengths and limits | Basis |",
+        "|---|---|---|---|",
+    ]
+    guide += [
+        f"| {m['name']} | {' / '.join(f'{w:g}' for w in m['weight'])} | {m['note']} | {m['basis']} |"
+        for m in MODELS
+    ]
+    parts.append(
+        "<details><summary>Model guide</summary>\n\n"
+        + "\n".join(guide)
+        + "\n\n</details>"
+    )
     return "\n\n".join(parts)
 
 
 def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
     first = 0 if now.hour < 12 else 1  # after noon, today is mostly over
-    forecasts = [(city, fetch(city)) for city in pick_cities(os.environ.get("CITIES", ""))]
-    save("raw", now.date().isoformat(), {c["name"]: {"fetched": now.isoformat(timespec="minutes"), **d} for c, d in forecasts})
+    forecasts = [
+        (city, fetch(city)) for city in pick_cities(os.environ.get("CITIES", ""))
+    ]
+    save(
+        "raw",
+        now.date().isoformat(),
+        {
+            c["name"]: {"fetched": now.isoformat(timespec="minutes"), **d}
+            for c, d in forecasts
+        },
+    )
     days, stamp = range(first, first + SHOWN_DAYS), None
     if charts:
         try:
@@ -407,7 +532,9 @@ def draft(charts=False):
         except Exception as error:  # a draft without charts is still useful
             print(f"::warning::No charts: {error!r}")
     # ponytail: one issue body holds 65,536 characters, about 7 cities; split per city after that
-    (ROOT / "draft.md").write_text(build_issue(forecasts, days, stamp), encoding="utf-8")
+    (ROOT / "draft.md").write_text(
+        build_issue(forecasts, days, stamp), encoding="utf-8"
+    )
 
 
 def falling(text):
@@ -422,7 +549,11 @@ def parse_rain(rest):
     mm = re.search(r"(\d+(?:\.\d+)?) mm", text)
     level = re.search(r"light|moderate|heavy", text)
     return {
-        "rain": float(mm[1]) if mm else 0.0 if not text and "dry" in rest.lower() else None,
+        "rain": float(mm[1])
+        if mm
+        else 0.0
+        if not text and "dry" in rest.lower()
+        else None,
         "level": level[0] if level else None,
         "when": [p for p in PARTS if p in text or "all day" in text],
         "maybe": "maybe" in text,
@@ -431,38 +562,60 @@ def parse_rain(rest):
 
 def parse_final(body, start):
     """Read the edited text blocks. `start` is the issue date, used to turn `Mon 28` into a full date."""
-    dates = {(start + timedelta(n)).day: (start + timedelta(n)).isoformat() for n in range(SHOWN_DAYS + 1)}
+    dates = {
+        (start + timedelta(n)).day: (start + timedelta(n)).isoformat()
+        for n in range(SHOWN_DAYS + 1)
+    }
     cities = {}
-    for name, text in re.findall(r"^## (.+?)\s*\n+```text\n(.*?)\n```", body.replace("\r\n", "\n"), re.M | re.S):
+    for name, text in re.findall(
+        r"^## (.+?)\s*\n+```text\n(.*?)\n```", body.replace("\r\n", "\n"), re.M | re.S
+    ):
         days = {}
         for number, tmin, tmax, rest in LINE.findall(text):
             if int(number) in dates:
                 gust = re.search(r"gusts (\d+)", rest)
                 days[dates[int(number)]] = {
-                    "tmin": int(tmin), "tmax": int(tmax), "gust": int(gust[1]) if gust else None, **parse_rain(rest),
+                    "tmin": int(tmin),
+                    "tmax": int(tmax),
+                    "gust": int(gust[1]) if gust else None,
+                    **parse_rain(rest),
                 }
         cities[name] = {"text": text, "days": days}
     return cities
 
 
 def final(body_file, day):
-    cities = parse_final(Path(body_file).read_text(encoding="utf-8"), date.fromisoformat(day))
+    cities = parse_final(
+        Path(body_file).read_text(encoding="utf-8"), date.fromisoformat(day)
+    )
     if not cities:
         raise SystemExit("No forecast text block found: nothing saved.")
     save("final", day, cities)
     stamp = f"{datetime.now(ZoneInfo('Europe/Paris')):%Y-%m-%d-%H%M}"
     raw = ROOT / "data" / "raw" / f"{day}.json"
-    models = json.loads(raw.read_text(encoding="utf-8"))["cities"] if raw.exists() else {}
+    models = (
+        json.loads(raw.read_text(encoding="utf-8"))["cities"] if raw.exists() else {}
+    )
     (ROOT / "data" / "charts").mkdir(parents=True, exist_ok=True)
     for name, c in cities.items():
-        print(f"**{name}**: {len(c['days'])}/{SHOWN_DAYS} days readable for the scorecard\n")
+        print(
+            f"**{name}**: {len(c['days'])}/{SHOWN_DAYS} days readable for the scorecard\n"
+        )
         try:
             from cards import draw
 
             data = models.get(name, {})
             numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
-            temps, gusts = (dict(zip(numbers, data.get(key, []))) for key in ("temp6h", "gust6h"))
-            draw(name, c["text"], temps, gusts, ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"))
+            temps, gusts = (
+                dict(zip(numbers, data.get(key, []))) for key in ("temp6h", "gust6h")
+            )
+            draw(
+                name,
+                c["text"],
+                temps,
+                gusts,
+                ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"),
+            )
             print(image("forecast", stamp, {"name": name}, "card") + "\n")
         except Exception as error:  # the text is saved and can still be pasted
             print(f"No image: {error!r}\n")
@@ -472,9 +625,15 @@ def save(kind, day, cities):
     """Cities saved earlier that day and not in this run are kept."""
     path = ROOT / "data" / kind / f"{day}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"cities": {}}
+    content = (
+        json.loads(path.read_text(encoding="utf-8"))
+        if path.exists()
+        else {"cities": {}}
+    )
     content["cities"].update(cities)
-    path.write_text(json.dumps(content, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    path.write_text(
+        json.dumps(content, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":
