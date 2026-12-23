@@ -47,6 +47,15 @@ hourly = {
 assert f.day_gusts(hourly, 0) == [30, 10, 70, 40]
 assert f.day_gusts(hourly, 1) is None
 
+# Direction of the strongest gust: 350° and 10° make north, not south. No arrow when models disagree
+for n, m in enumerate(f.MODELS[1:]):
+    hourly[f"wind_direction_10m_{m['id']}"] = (
+        [0] + [350 + 20 * (n % 2)] * 6 + [90] * 6 + [180 * (n % 2)] * 6 + [270] * 6
+    )
+north, east, unsure, west = f.day_directions(hourly, 0)
+assert min(north, 360 - north) <= 10 and (east, unsure, west) == (90, None, 270)
+assert f.day_directions(hourly, 1) == [None] * 4
+
 # A short-range model has no vote on day 6
 assert all(not m["fine"] for _, _, m in f.votes(fake(lambda m: 0), "rain", 6))
 

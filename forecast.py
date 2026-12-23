@@ -7,6 +7,7 @@ python forecast.py final BODY.md DATE   save the edited issue text to data/final
 """
 
 import json
+import math
 import os
 import re
 import sys
@@ -30,6 +31,7 @@ MODERATE, HEAVY = (
     1,
     4,
 )  # mm in the wettest hour. Agencies disagree on the limits: tune them
+SAME_WAY = 0.7  # 1 is all models agreeing on wind direction, 0 is every direction
 PARTS = (
     "early hours",
     "morning",
@@ -101,7 +103,7 @@ def fetch(city):
             "timezone": city["tz"],
             "forecast_days": SHOWN_DAYS + 1,
             "daily": ",".join(v for v, _ in VARS.values()),
-            "hourly": "precipitation,temperature_2m,wind_gusts_10m",
+            "hourly": "precipitation,temperature_2m,wind_gusts_10m,wind_direction_10m",
             "models": ",".join(m["id"] for m in MODELS),
         },
     )
@@ -130,6 +132,7 @@ def fetch(city):
         )
     out["temp6h"] = [day_temperatures(hourly, day) for day in range(len(out["days"]))]
     out["gust6h"] = [day_gusts(hourly, day) for day in range(len(out["days"]))]
+    out["wind6h"] = [day_directions(hourly, day) for day in range(len(out["days"]))]
     return out
 
 
@@ -170,6 +173,30 @@ def day_gusts(hourly, day):
                 found.append((max(hours), m["weight"][band(day)]))
         parts.append(round(weighted_median(found)) if found else None)
     return None if None in parts else parts
+
+
+def day_directions(hourly, day):
+    """Where the strongest gust of each of the PARTS comes from, in degrees. None when the models disagree."""
+    parts = []
+    for p in range(day * 24 + 1, day * 24 + 25, 6):
+        x = y = total = 0
+        for m in MODELS:
+            gusts = hourly.get(f"wind_gusts_10m_{m['id']}") or []
+            angles = hourly.get(f"wind_direction_10m_{m['id']}") or []
+            hours = [
+                h for h in zip(gusts[p : p + 6], angles[p : p + 6]) if None not in h
+            ]
+            if len(hours) >= 5:
+                angle, vote = math.radians(max(hours)[1]), m["weight"][band(day)]
+                # adding arrows, since the plain average of 350° and 10° would be 180°
+                x, y, total = (
+                    x + vote * math.sin(angle),
+                    y + vote * math.cos(angle),
+                    total + vote,
+                )
+        agree = total and math.hypot(x, y) / total >= SAME_WAY
+        parts.append(round(math.degrees(math.atan2(x, y))) % 360 if agree else None)
+    return parts
 
 
 def three_hours(hours):
@@ -606,14 +633,16 @@ def final(body_file, day):
 
             data = models.get(name, {})
             numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
-            temps, gusts = (
-                dict(zip(numbers, data.get(key, []))) for key in ("temp6h", "gust6h")
+            temps, gusts, winds = (
+                dict(zip(numbers, data.get(key, [])))
+                for key in ("temp6h", "gust6h", "wind6h")
             )
             draw(
                 name,
                 c["text"],
                 temps,
                 gusts,
+                winds,
                 ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"),
             )
             print(image("forecast", stamp, {"name": name}, "card") + "\n")

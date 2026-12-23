@@ -239,8 +239,18 @@ def wind(x, y):
     ]
 
 
-def draw(city, text, temps, gusts, path):
-    """`temps` and `gusts`: {day number: average temperature, strongest gust of each part of the day}, from the models."""
+def arrow(ax, x, y, angle, color):
+    """Points where the wind goes. `angle` is where it comes from: 0 is north, 90 is east."""
+    a = math.radians(angle)
+    dx, dy = -math.sin(a), math.cos(a)
+    tip, tail = (x + 11 * dx, y + 11 * dy), (x - 11 * dx, y - 11 * dy)
+    sides = [(x + 2 * dx + s * 7 * dy, y + 2 * dy - s * 7 * dx) for s in (1, -1)]
+    lines = [[tail, tip], [sides[0], tip, sides[1]]]
+    ax.add_collection(LineCollection(lines, colors=color, lw=1.9, capstyle="round"))
+
+
+def draw(city, text, temps, gusts, winds, path):
+    """`temps`, `gusts`, `winds`: {day number: [temperature, strongest gust, its direction] of each part of the day}, from the models."""
     title, days, notes = read(text)
     if not days:
         raise ValueError("no readable day")
@@ -321,16 +331,16 @@ def draw(city, text, temps, gusts, path):
         if d["gust"] is not None:
             signs += wind(LEFT - 28, y + 122)
             blow = day_gusts(d, gusts.get(d["number"])) or [d["gust"]]
+            angles = winds.get(d["number"]) if len(blow) == 4 else None
             for n, g in enumerate(blow):  # one value alone sits in the middle
-                write(
-                    LEFT + 4 * COLUMN * (n + 0.5) / len(blow),
-                    y + 122,
-                    f"{g} km/h",
-                    16,
-                    STRONG if g >= WINDY else DIM,
-                    "center",
-                    "bold" if g >= WINDY else "normal",
-                )
+                x = LEFT + 4 * COLUMN * (n + 0.5) / len(blow)
+                color = STRONG if g >= WINDY else DIM
+                if angles:
+                    if angles[n] is not None:
+                        arrow(ax, x - 62, y + 122, angles[n], color)
+                    x += 14  # also without an arrow, to keep the numbers aligned
+                weight = "bold" if g >= WINDY else "normal"
+                write(x, y + 122, f"{g} km/h", 16, color, "center", weight)
         ax.add_collection(LineCollection(signs, colors=DIM, lw=1.7, capstyle="round"))
         for size, width in (
             (19, 48),

@@ -37,6 +37,8 @@ Exact numbers are folded below the charts.
 
 Temperature, rain and gusts share one axis: four columns of 6 hours. The models give the shape of the day, your text gives the numbers: the coldest, warmest and strongest values on the card are always the ones you wrote.
 
+The small arrow points where the wind blows to: → is a west wind. It is the direction of the strongest gust of those 6 hours, and it is left out when the models disagree.
+
 ## The image for WhatsApp
 
 Temperature and rain share one 0 to 24h axis, 6 hours per column. The models give the shape of each day, and your text gives its coldest and warmest values: change `4/9°C` and the four numbers follow.
