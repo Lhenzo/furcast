@@ -1,5 +1,6 @@
 """Phone-sized weather card, drawn from the text you edited. Needs matplotlib."""
 
+import math
 import re
 from textwrap import wrap
 
@@ -14,7 +15,7 @@ from PIL import Image  # comes with matplotlib
 
 import forecast as f
 
-W, ROW, TOP, LEGEND = 1080, 206, 240, 250  # pixels
+W, ROW, TOP, LEGEND = 1080, 214, 240, 162  # pixels
 BACK, PANEL, OFF, DIM, INK = "#eef2f6", "#ffffff", "#d3dbe5", "#6b7787", "#1d2733"
 SUN, CLOUD, STRONG = "#f5b82e", "#b9c5d3", "#c2500a"
 SNOW = "#5b7fb8"
@@ -68,15 +69,9 @@ def plain(text):
     return re.sub(r"[^\x20-\u024f\u2010-\u2027°€]", "", text).strip()
 
 
-def bar(ax, start, end, y, colors, width=8):
-    """A rounded line. Several colors make a gradient."""
-    step = (end - start) / len(colors)
-    parts = [
-        [(start + step * n, y), (start + step * (n + 1), y)] for n in range(len(colors))
-    ]
-    ax.add_collection(
-        LineCollection(parts, colors=colors, linewidths=width * 0.72, capstyle="round")
-    )
+def bar(ax, start, end, y, color, width=8):
+    """A rounded line."""
+    ax.plot([start, end], [y, y], color=color, lw=width * 0.72, solid_capstyle="round")
 
 
 def dots(ax, start, end, y, color):
@@ -190,7 +185,7 @@ def icon(ax, x, y, day):
         )
     elif fog:
         for n in range(2):
-            bar(ax, x - 30 + 8 * n, x + 24 + 8 * n, y + 34 + 14 * n, [CLOUD], 6)
+            bar(ax, x - 30 + 8 * n, x + 24 + 8 * n, y + 34 + 14 * n, CLOUD, 6)
 
 
 def flakes(ax, xs, ys, size=90):
@@ -205,7 +200,7 @@ def strip(ax, start, end, y, day, part):
         wet and not day["when"]
     )  # "at some point": unsure for each part, but never shown as dry
     if part not in day["when"] and not anytime:
-        return bar(ax, start, end, y, [OFF])
+        return bar(ax, start, end, y, OFF)
     unsure = day["maybe"] or anytime
     if "snow" in falls and "rain" not in falls:
         gap = 40 if unsure else 20
@@ -214,7 +209,34 @@ def strip(ax, start, end, y, day, part):
     color = RAIN[
         day["level"] or ("moderate" if falls & {"thunder", "hail"} else "light")
     ]
-    dots(ax, start, end, y, color) if unsure else bar(ax, start, end, y, [color])
+    dots(ax, start, end, y, color) if unsure else bar(ax, start, end, y, color)
+
+
+def arc(x, y, r, start, end):
+    """Points on a circle, in degrees. 0 is right, 90 is down."""
+    turn = [math.radians(start + (end - start) * n / 24) for n in range(25)]
+    return [(x + r * math.cos(a), y + r * math.sin(a)) for a in turn]
+
+
+def thermometer(x, y):
+    tube = [*arc(x, y - 12, 4, 180, 360), *arc(x, y + 9, 7, -55, 235)]
+    return [[*tube, tube[0]], [(x, y - 7), (x, y + 9)]]
+
+
+def drops(x, y):
+    shapes = []
+    for dx, dy, r in ((-7, -2, 5), (7, 3, 5)):
+        round_part = arc(x + dx, y + dy + 3, r, -30, 210)
+        shapes.append([(x + dx, y + dy - 8), *round_part, (x + dx, y + dy - 8)])
+    return shapes
+
+
+def wind(x, y):
+    return [
+        [(x - 13, y - 5), *arc(x + 4, y - 10, 5, 90, -150)],
+        [(x - 13, y + 1), (x + 12, y + 1)],
+        [(x - 13, y + 7), *arc(x + 2, y + 12, 5, -90, 150)],
+    ]
 
 
 def draw(city, text, temps, gusts, path):
@@ -257,9 +279,9 @@ def draw(city, text, temps, gusts, path):
                 lw=0,
             )
         )
-        write(70, y + 66, d["name"].upper(), 17, DIM)
-        write(70, y + 114, d["number"], 31)
-        icon(ax, 225, y + 78, d)
+        write(70, y + 70, d["name"].upper(), 17, DIM)
+        write(70, y + 118, d["number"], 31)
+        icon(ax, 208, y + 82, d)
         curve = day_curve(d, temps.get(d["number"]))
         for n, part in enumerate(f.PARTS):
             x, end = LEFT + 5 + COLUMN * n, LEFT - 5 + COLUMN * (n + 1)
@@ -275,7 +297,7 @@ def draw(city, text, temps, gusts, path):
                     )
                 )
                 write((x + end) / 2, y + 41, f"{curve[n]}°", 21, INK, "center")
-            strip(ax, x + 5, end - 5, y + 80, d, part)
+            strip(ax, x + 5, end - 5, y + 84, d, part)
         if not curve:  # no hourly data for this day: only what the text says
             ax.add_patch(
                 FancyBboxPatch(
@@ -295,22 +317,21 @@ def draw(city, text, temps, gusts, path):
                 INK,
                 "center",
             )
+        signs = [*thermometer(LEFT - 28, y + 41), *drops(LEFT - 28, y + 84)]
         if d["gust"] is not None:
-            blow = day_gusts(d, gusts.get(d["number"]))
-            for n, g in enumerate(blow or [d["gust"]]):
-                x = LEFT + COLUMN * (n + 0.5) if blow else LEFT + 2 * COLUMN
-                windy = g >= WINDY
+            signs += wind(LEFT - 28, y + 122)
+            blow = day_gusts(d, gusts.get(d["number"])) or [d["gust"]]
+            for n, g in enumerate(blow):  # one value alone sits in the middle
                 write(
-                    x,
-                    y + 112,
-                    str(g) if blow else f"gusts {g} km/h",
-                    17,
-                    STRONG if windy else DIM,
+                    LEFT + 4 * COLUMN * (n + 0.5) / len(blow),
+                    y + 122,
+                    f"{g} km/h",
+                    16,
+                    STRONG if g >= WINDY else DIM,
                     "center",
-                    "bold" if windy else "normal",
+                    "bold" if g >= WINDY else "normal",
                 )
-            if blow:
-                write(LEFT - 8, y + 112, "km/h", 12, DIM, "right")
+        ax.add_collection(LineCollection(signs, colors=DIM, lw=1.7, capstyle="round"))
         for size, width in (
             (19, 48),
             (16, 59),
@@ -322,7 +343,7 @@ def draw(city, text, temps, gusts, path):
         for n, words in enumerate(lines[:3]):
             write(
                 LEFT + 5,
-                y + 157 + 1.5 * size * (n - (len(lines[:3]) - 1) / 2),
+                y + 165 + 1.5 * size * (n - (len(lines[:3]) - 1) / 2),
                 words,
                 size,
                 DIM if d["words"] == "dry" else INK,
@@ -330,27 +351,17 @@ def draw(city, text, temps, gusts, path):
     for n, note in enumerate(notes):
         write(60, TOP + ROW * len(days) + 28 + 44 * n, note, 18)
 
-    y = height - 190
+    y = height - 102
     ax.plot([60, 1020], [y - 36, y - 36], color=OFF, lw=1)
-    write(60, y, "Temperature", 14, weight="bold")
-    write(290, y, f"{COLD}°", 14, DIM, "right")
-    bar(ax, 310, 530, y, [tint(COLD + n * (HOT - COLD) / 40) for n in range(41)], 12)
-    write(550, y, f"{HOT}°", 14, DIM)
-    y += 44
     write(60, y, "Rain", 14, weight="bold")
     for x, name in ((230, "light"), (365, "moderate"), (550, "heavy")):
-        bar(ax, x, x + 40, y, [RAIN[name]])
+        bar(ax, x, x + 40, y, RAIN[name])
         write(x + 54, y, name, 14, DIM)
     dots(ax, 690, 729, y, RAIN["moderate"])
     write(744, y, "unsure", 14, DIM)
     if any("snow" in f.falling(d["words"]) for d in days):
         flakes(ax, [870, 890, 910], [y] * 3, 60)
         write(924, y, "snow", 14, DIM)
-    y += 44
-    write(60, y, "Gusts", 14, weight="bold")
-    write(230, y, "strongest in each 6 hours, km/h", 14, DIM)
-    write(690, y, "orange", 14, STRONG, weight="bold")
-    write(785, y, f"{WINDY} or more", 14, DIM)
     write(60, height - 44, "Furcast", 14, weight="bold")
     write(
         230,
