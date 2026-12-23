@@ -4,7 +4,7 @@ Fetches 20 weather models for Paris, Bruxelles, London and Nice, drafts a 7-day 
 
 ## Each week
 
-1. Sunday afternoon, GitHub notifies you of a new issue "Forecast (date)". For any other day: Actions, forecast, Run workflow. To get only some cities, type them there, separated by commas: `Nice` or `Lyon, Paris`. A city missing from `config.toml` is looked up by name, and the issue shows which place was found.
+1. Sunday afternoon, GitHub notifies you of a new issue "Forecast (date)". For any other day: Actions, forecast, Run workflow. To get only some cities, type them there, separated by commas: `Nice` or `Lyon, Paris`. A city missing from `config.toml` is looked up by name, and the issue shows which place was found. Tick "Use the last saved data" to open the issue from the latest daily run, today's or yesterday's: the first line says when it was saved. If a city is missing there, the models are asked as usual.
 2. Read "Look at these first", look at the charts, and edit the text blocks.
 3. Close the issue. A minute or two later, a comment gives one image per city, drawn from your text. Reopen, edit and close again to change it.
 4. Send each image to its WhatsApp group, or paste the text block instead.

@@ -8,6 +8,9 @@ on:
       cities:
         description: 'Only these cities, separated by commas (empty: all of config.toml)'
         type: string
+      saved:
+        description: 'Use the last saved data (today or yesterday) instead of asking the models again'
+        type: boolean
   issues:
     types: [closed] # saves your edited version
 
@@ -45,6 +48,7 @@ jobs:
       - run: python3 forecast.py draft ${{ steps.issue.outputs.open }}
         env:
           CITIES: ${{ inputs.cities }}
+          SAVED: ${{ inputs.saved }}
       - name: Store model data and charts in the repository # before the issue, which shows the charts from there
         if: ${{ !cancelled() }}
         run: 'bash save.sh "data: models"'

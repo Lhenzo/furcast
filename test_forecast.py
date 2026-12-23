@@ -227,4 +227,9 @@ with tempfile.TemporaryDirectory() as folder:
         "Paris": 1,
         "Nice": 2,
     }
+    # Saved data: the latest day that has every city, at most one day old
+    f.save("raw", "2026-12-28", {"Nice": 3})
+    assert f.saved(["Nice"], date(2026, 12, 28))["Nice"] == 3
+    assert f.saved(["Nice", "Paris"], date(2026, 12, 28))["Nice"] == 2
+    assert f.saved(["Paris"], date(2026, 12, 29)) == {}
 print("ok")

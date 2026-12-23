@@ -538,17 +538,25 @@ def build_issue(forecasts, days, stamp=None):
 def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
     first = 0 if now.hour < 12 else 1  # after noon, today is mostly over
-    forecasts = [
-        (city, fetch(city)) for city in pick_cities(os.environ.get("CITIES", ""))
-    ]
-    save(
-        "raw",
-        now.date().isoformat(),
-        {
-            c["name"]: {"fetched": now.isoformat(timespec="minutes"), **d}
-            for c, d in forecasts
-        },
-    )
+    cities = pick_cities(os.environ.get("CITIES", ""))
+    old = {}
+    if os.environ.get("SAVED") == "true":
+        old = saved([c["name"] for c in cities], now.date())
+    if old:
+        forecasts = [(city, old[city["name"]]) for city in cities]
+        start = date.fromisoformat(forecasts[0][1]["days"][0])
+        # yesterday's data ends a day earlier: start today, even after noon, to keep 7 days
+        first = min(first + (now.date() - start).days, 1)
+    else:
+        forecasts = [(city, fetch(city)) for city in cities]
+        save(
+            "raw",
+            now.date().isoformat(),
+            {
+                c["name"]: {"fetched": now.isoformat(timespec="minutes"), **d}
+                for c, d in forecasts
+            },
+        )
     days, stamp = range(first, first + SHOWN_DAYS), None
     if charts:
         try:
@@ -559,9 +567,11 @@ def draft(charts=False):
         except Exception as error:  # a draft without charts is still useful
             print(f"::warning::No charts: {error!r}")
     # ponytail: one issue body holds 65,536 characters, about 7 cities; split per city after that
-    (ROOT / "draft.md").write_text(
-        build_issue(forecasts, days, stamp), encoding="utf-8"
-    )
+    body = build_issue(forecasts, days, stamp)
+    if old:
+        fetched = datetime.fromisoformat(forecasts[0][1]["fetched"])
+        body = f"Made from the data saved on **{fetched:%a %d %b at %H:%M}**.\n\n{body}"
+    (ROOT / "draft.md").write_text(body, encoding="utf-8")
 
 
 def falling(text):
@@ -619,10 +629,6 @@ def final(body_file, day):
         raise SystemExit("No forecast text block found: nothing saved.")
     save("final", day, cities)
     stamp = f"{datetime.now(ZoneInfo('Europe/Paris')):%Y-%m-%d-%H%M}"
-    raw = ROOT / "data" / "raw" / f"{day}.json"
-    models = (
-        json.loads(raw.read_text(encoding="utf-8"))["cities"] if raw.exists() else {}
-    )
     (ROOT / "data" / "charts").mkdir(parents=True, exist_ok=True)
     for name, c in cities.items():
         print(
@@ -631,7 +637,7 @@ def final(body_file, day):
         try:
             from cards import draw
 
-            data = models.get(name, {})
+            data = saved([name], date.fromisoformat(day)).get(name, {})
             numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
             temps, gusts, winds = (
                 dict(zip(numbers, data.get(key, [])))
@@ -648,6 +654,17 @@ def final(body_file, day):
             print(image("forecast", stamp, {"name": name}, "card") + "\n")
         except Exception as error:  # the text is saved and can still be pasted
             print(f"No image: {error!r}\n")
+
+
+def saved(names, day):
+    """Model data saved that day, or else the day before. Empty if one of the cities is missing."""
+    for d in (day, day - timedelta(days=1)):
+        path = ROOT / "data" / "raw" / f"{d}.json"
+        if path.exists():
+            cities = json.loads(path.read_text(encoding="utf-8"))["cities"]
+            if all(name in cities for name in names):
+                return cities
+    return {}
 
 
 def save(kind, day, cities):
