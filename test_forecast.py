@@ -26,6 +26,12 @@ assert f.weighted_median([]) is None
 flags = f.checks(fake(lambda m: 0 if m["fine"] else 4), range(1, 8))
 assert "only the coarse models see rain" in flags[0], flags
 
+# Temperatures by part of the day skip models that stop before the end of it
+hourly = {f"temperature_2m_{m['id']}": [5] * 6 + [6] * 6 + [9] * 6 + [7] * 6 for m in f.MODELS}
+hourly[f"temperature_2m_{f.MODELS[0]['id']}"] = [30] * 20 + [None] * 4
+assert f.day_temperatures(hourly, 0) == [5, 6, 9, 7]
+assert f.day_temperatures(hourly, 1) is None
+
 # A short-range model has no vote on day 6
 assert all(not m["fine"] for _, _, m in f.votes(fake(lambda m: 0), "rain", 6))
 
@@ -42,6 +48,9 @@ assert days["2026-12-28"] == {
 }
 assert days["2026-12-29"]["rain"] == 0
 assert f.parse_rain(", rain 2 mm, gusts 40 km/h")["rain"] == 2  # issues opened before rain was in words
+assert f.parse_rain(", hail in the afternoon, thunderstorms in the evening")["when"] == ["afternoon", "evening"]
+assert f.parse_rain(", dry, no rain in the evening")["rain"] == 0
+assert f.falling("Train to Lyon, no more snow, hail and thunderstorms") == {"hail", "thunder"}
 assert f.parse_rain(", dry in the morning, heavy showers in the afternoon")["when"] == ["afternoon"]
 
 # Title gives the dates, with both months when the week crosses one
@@ -97,6 +106,19 @@ short = fake(lambda m: 0)
 short["rain3h"] = {f.MODELS[0]["id"]: [0] * 20 + [None] * 44}
 assert "dry, no data after Tue 29 12:00" in f.timing_table(short, range(1, 8))
 assert len(f.parse_final(f.build_issue([(city, night)], range(1, 8)), date(2026, 12, 27))["Paris"]["days"]) == 7
+
+# The image shows your own words, without mm or emoji (checked only where matplotlib is installed)
+try:
+    import cards
+except ImportError:
+    cards = None
+if cards:
+    head, (day,), notes = cards.read("*My week*\nMon 28: 🌧️ -2/7°C, heavy rain in the morning (6 mm), gusts 65 km/h ❓, stay in! 🙂\n\n🌙 Wet night\n❓ = models disagree on rain")
+    assert (head, notes, day["words"]) == ("My week", ["Wet night"], "heavy rain in the morning, stay in!"), day
+    assert (day["tmin"], day["gust"], day["when"]) == (-2, 65, ["morning"])
+    # The models give the shape of the day, your text gives the coldest and warmest values
+    assert cards.day_curve({"tmin": 4, "tmax": 10}, [9.4, 8.8, 8.0, 5.4]) == [10, 9, 8, 4]
+    assert cards.day_curve({"tmin": 4, "tmax": 10}, None) is None
 
 # One-shot list: any case or spacing, no doubles, empty means every city of config.toml
 assert [c["name"] for c in f.pick_cities(" nice,PARIS , Nice,")] == ["Nice", "Paris"]

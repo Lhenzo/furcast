@@ -3,7 +3,7 @@
 python forecast.py draft          fetch models, save data/raw/<date>.json, write draft.md
 python forecast.py draft charts   same, plus charts in data/charts (needs matplotlib)
 CITIES="Lyon, Nice" python forecast.py draft   only these cities, from config.toml or anywhere else
-python forecast.py final BODY.md DATE   save the edited issue text to data/final/<date>.json
+python forecast.py final BODY.md DATE   save the edited issue text to data/final/<date>.json, draw one image per city
 """
 
 import json
@@ -85,7 +85,7 @@ def fetch(city):
             "timezone": city["tz"],
             "forecast_days": SHOWN_DAYS + 1,
             "daily": ",".join(v for v, _ in VARS.values()),
-            "hourly": "precipitation",
+            "hourly": "precipitation,temperature_2m",
             "models": ",".join(m["id"] for m in MODELS),
         },
     )
@@ -108,7 +108,19 @@ def fetch(city):
                 out[key][m["id"]] = values
     if len(out["rain"]) < 5:
         raise RuntimeError(f"{city['name']}: only {len(out['rain'])} models returned data")
+    out["temp6h"] = [day_temperatures(hourly, day) for day in range(len(out["days"]))]
     return out
+
+
+def day_temperatures(hourly, day):
+    """Average temperature in each of the PARTS of a day: weighted median of the models."""
+    found = []
+    for m in MODELS:
+        hours = (hourly.get(f"temperature_2m_{m['id']}") or [])[day * 24 : day * 24 + 24]
+        if len(hours) == 24 and None not in hours and m["weight"][band(day)]:
+            found.append((hours, m["weight"][band(day)]))
+    parts = range(0, 24, 6)
+    return [round(weighted_median([(sum(h[p : p + 6]) / 6, w) for h, w in found]), 1) for p in parts] if found else None
 
 
 def three_hours(hours):
@@ -335,13 +347,17 @@ def chart_name(stamp, city, kind):
     return f"{stamp}-{city['name'].replace(' ', '-')}-{kind}.png"
 
 
+def image(alt, stamp, city, kind):
+    return f"![{city['name']}: {alt}](../blob/main/data/charts/{urllib.parse.quote(chart_name(stamp, city, kind))}?raw=true)"
+
+
 def build_issue(forecasts, days, stamp=None):
     """`stamp`: start of the chart file names, or None for no charts."""
     parts = [
-        "Edit the text blocks (pencil or `...` then Edit), copy each one to WhatsApp, then **close this issue**: "
-        "closing saves your version for the scorecard. Keep the `Mon 28: ... 4/9°C, light rain in the morning (2 mm), gusts 40 km/h` shape, with commas between the parts. "
+        "Edit the text blocks (pencil or `...` then Edit), then **close this issue**: a comment gives you one image per city, "
+        "drawn from your text, and your version is saved for the scorecard. To change an image, reopen, edit and close again. Keep the `Mon 28: ... 4/9°C, light rain in the morning (2 mm), gusts 40 km/h` shape, with commas between the parts. "
         "Words it reads: dry, maybe, light, moderate, heavy, early hours, morning, afternoon, evening, all day. "
-        "Anything you add on other lines is fine."
+        "Sentences you add, on a day or on other lines, are shown on the image too."
     ]
     for city, data in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
@@ -350,7 +366,7 @@ def build_issue(forecasts, days, stamp=None):
         parts.append("**Look at these first**\n\n" + "\n".join(f"- {c}" for c in checks(data, days)))
         if stamp:
             for kind, alt in (("rain", "rain timing in each model"), ("spread", "every model, each day")):
-                parts.append(f"![{city['name']}: {alt}](../blob/main/data/charts/{urllib.parse.quote(chart_name(stamp, city, kind))}?raw=true)")
+                parts.append(image(alt, stamp, city, kind))
         tables = "\n\n".join([*([] if stamp else [timing_table(data, days)]), *(table(data, key, days) for key in VARS)])
         parts.append(
             f"<details><summary>Exact numbers for {city['name']}</summary>\n\n"
@@ -380,9 +396,15 @@ def draft(charts=False):
     (ROOT / "draft.md").write_text(build_issue(forecasts, days, stamp), encoding="utf-8")
 
 
+def falling(text):
+    """What falls from the sky according to a text, as a set of words. "No rain" does not count."""
+    text = re.sub(r"\b(no|without)( more)? \w+", "", text.lower())
+    return set(re.findall(r"\b(rain|shower|snow|hail|thunder|sleet|drizzl)", text))
+
+
 def parse_rain(rest):
-    """Rain from the end of an edited line. Only parts between commas that mention rain count."""
-    text = " ".join(p for p in rest.lower().split(",") if re.search(r"rain|shower|snow", p))
+    """Rain from the end of an edited line. Only parts between commas that mention something `falling` count."""
+    text = " ".join(p for p in rest.lower().split(",") if falling(p))
     mm = re.search(r"(\d+(?:\.\d+)?) mm", text)
     level = re.search(r"light|moderate|heavy", text)
     return {
@@ -414,8 +436,21 @@ def final(body_file, day):
     if not cities:
         raise SystemExit("No forecast text block found: nothing saved.")
     save("final", day, cities)
+    stamp = f"{datetime.now(ZoneInfo('Europe/Paris')):%Y-%m-%d-%H%M}"
+    raw = ROOT / "data" / "raw" / f"{day}.json"
+    models = json.loads(raw.read_text(encoding="utf-8"))["cities"] if raw.exists() else {}
+    (ROOT / "data" / "charts").mkdir(parents=True, exist_ok=True)
     for name, c in cities.items():
-        print(f"- {name}: {len(c['days'])}/{SHOWN_DAYS} days readable for the scorecard")
+        print(f"**{name}**: {len(c['days'])}/{SHOWN_DAYS} days readable for the scorecard\n")
+        try:
+            from cards import draw
+
+            data = models.get(name, {})
+            temps = {str(date.fromisoformat(d).day): t for d, t in zip(data.get("days", []), data.get("temp6h", []))}
+            draw(name, c["text"], temps, ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"))
+            print(image("forecast", stamp, {"name": name}, "card") + "\n")
+        except Exception as error:  # the text is saved and can still be pasted
+            print(f"No image: {error!r}\n")
 
 
 def save(kind, day, cities):

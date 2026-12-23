@@ -1,13 +1,13 @@
 # Weather forecast drafts
 
-Fetches 20 weather models for Paris, Bruxelles, London and Nice, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with charts and every model's numbers. You correct it, paste it to WhatsApp, and close the issue.
+Fetches 20 weather models for Paris, Bruxelles, London and Nice, drafts a 7-day WhatsApp message per city, and opens it as a GitHub issue with charts and every model's numbers. You correct it and close the issue, which gives you one image per city for WhatsApp.
 
 ## Each week
 
 1. Sunday afternoon, GitHub notifies you of a new issue "Forecast (date)". For any other day: Actions, forecast, Run workflow. To get only some cities, type them there, separated by commas: `Nice` or `Lyon, Paris`. A city missing from `config.toml` is looked up by name, and the issue shows which place was found.
 2. Read "Look at these first", look at the charts, and edit the text blocks.
-3. Copy each block to its WhatsApp group.
-4. Close the issue. A comment confirms how many days were saved.
+3. Close the issue. A minute or two later, a comment gives one image per city, drawn from your text. Reopen, edit and close again to change it.
+4. Send each image to its WhatsApp group, or paste the text block instead.
 
 ## Where data is stored
 
@@ -16,7 +16,8 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 | Path | Content | When |
 |---|---|---|
 | `data/raw/<date>.json` | Every model's forecast, with rain per hour and per 3 hours, about 86 KB a day | Daily |
-| `data/charts/<date>-<time>-<city>-*.png` | The two charts of each city, about 260 KB per issue | When an issue opens |
+| `data/charts/<date>-<time>-<city>-rain.png`, `-spread.png` | The two charts of each city, about 260 KB per issue | When an issue opens |
+| `data/charts/<date>-<time>-<city>-card.png` | The image for WhatsApp | When you close the issue |
 | `data/final/<date>.json` | Your edited message, its numbers, and when and how hard it rains | When you close the issue |
 
 ## Change it
@@ -31,6 +32,12 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 - **Every model, each day**: one dot per model, colored by weather service, bigger when it has more votes. The black line is the draft. A model far from the draft is named.
 
 Exact numbers are folded below the charts.
+
+## The image for WhatsApp
+
+Temperature and rain share one 0 to 24h axis, 6 hours per column. The models give the shape of each day, and your text gives its coldest and warmest values: change `4/9°C` and the four numbers follow.
+
+Icons follow the emoji of the day (☀️ ⛅ ☁️ 🌦️ 🌧️ ⛈️ ❄️ 🌫️) and your words: rain, showers, drizzle, sleet, snow, hail, thunderstorms. The draft itself never predicts hail, thunder or fog: add them yourself.
 
 ## How the draft is made
 
