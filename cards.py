@@ -14,7 +14,7 @@ from PIL import Image  # comes with matplotlib
 
 import forecast as f
 
-W, ROW, TOP, LEGEND = 1080, 174, 240, 250  # pixels
+W, ROW, TOP, LEGEND = 1080, 206, 240, 250  # pixels
 BACK, PANEL, OFF, DIM, INK = "#eef2f6", "#ffffff", "#d3dbe5", "#6b7787", "#1d2733"
 SUN, CLOUD, STRONG = "#f5b82e", "#b9c5d3", "#c2500a"
 SNOW = "#5b7fb8"
@@ -76,6 +76,11 @@ def day_curve(day, parts):
     return [round(day["tmin"] + (p - min(parts)) * (day["tmax"] - day["tmin"]) / (max(parts) - min(parts))) for p in parts]
 
 
+def day_gusts(day, parts):
+    """Gusts of the four parts of the day, scaled so that the strongest is the one in your text."""
+    return [round(p * day["gust"] / max(parts)) for p in parts] if parts and max(parts) else None
+
+
 def cloud(ax, x, y):
     for center, radius in (((x - 20, y + 6), 17), ((x + 2, y - 6), 25), ((x + 24, y + 7), 16)):
         ax.add_patch(Circle(center, radius, color=CLOUD, lw=0))
@@ -132,8 +137,8 @@ def strip(ax, start, end, y, day, part):
     dots(ax, start, end, y, color) if unsure else bar(ax, start, end, y, [color])
 
 
-def draw(city, text, temps, path):
-    """`temps`: {day number: average temperature of each part of the day}, from the models."""
+def draw(city, text, temps, gusts, path):
+    """`temps` and `gusts`: {day number: average temperature, strongest gust of each part of the day}, from the models."""
     title, days, notes = read(text)
     if not days:
         raise ValueError("no readable day")
@@ -154,9 +159,9 @@ def draw(city, text, temps, path):
     for i, d in enumerate(days):
         y = TOP + ROW * i
         ax.add_patch(FancyBboxPatch((40, y), W - 80, ROW - 14, boxstyle="round,pad=0,rounding_size=18", color=PANEL, lw=0))
-        write(70, y + 56, d["name"].upper(), 17, DIM)
-        write(70, y + 104, d["number"], 31)
-        icon(ax, 225, y + 68, d)
+        write(70, y + 66, d["name"].upper(), 17, DIM)
+        write(70, y + 114, d["number"], 31)
+        icon(ax, 225, y + 78, d)
         curve = day_curve(d, temps.get(d["number"]))
         for n, part in enumerate(f.PARTS):
             x, end = LEFT + 5 + COLUMN * n, LEFT - 5 + COLUMN * (n + 1)
@@ -167,38 +172,44 @@ def draw(city, text, temps, path):
         if not curve:  # no hourly data for this day: only what the text says
             ax.add_patch(FancyBboxPatch((LEFT + 5, y + 18), 4 * COLUMN - 10, 44, boxstyle="round,pad=0,rounding_size=10", color=tint((d["tmin"] + d["tmax"]) / 2), lw=0))
             write(LEFT + 2 * COLUMN, y + 41, f"{d['tmin']}° to {d['tmax']}°", 21, INK, "center")
-        for size, width in ((19, 37), (16, 44), (13, 54)):  # smaller only when you wrote more
+        if d["gust"] is not None:
+            blow = day_gusts(d, gusts.get(d["number"]))
+            for n, g in enumerate(blow or [d["gust"]]):
+                x = LEFT + COLUMN * (n + 0.5) if blow else LEFT + 2 * COLUMN
+                windy = g >= WINDY
+                write(x, y + 112, str(g) if blow else f"gusts {g} km/h", 17, STRONG if windy else DIM, "center", "bold" if windy else "normal")
+            if blow:
+                write(LEFT - 8, y + 112, "km/h", 12, DIM, "right")
+        for size, width in ((19, 48), (16, 59), (13, 70)):  # smaller only when you wrote more
             lines = wrap(d["words"], width)
             if len(lines) <= {19: 1, 16: 2, 13: 3}[size]:
                 break
         for n, words in enumerate(lines[:3]):
-            write(LEFT + 5, y + 124 + 1.5 * size * (n - (len(lines[:3]) - 1) / 2), words, size, DIM if d["words"] == "dry" else INK)
-        if d["gust"] is not None:
-            windy = d["gust"] >= WINDY
-            write(LEFT + 4 * COLUMN - 5, y + 124, f"gusts {d['gust']} km/h", 16, STRONG if windy else DIM, "right", "bold" if windy else "normal")
+            write(LEFT + 5, y + 157 + 1.5 * size * (n - (len(lines[:3]) - 1) / 2), words, size, DIM if d["words"] == "dry" else INK)
     for n, note in enumerate(notes):
         write(60, TOP + ROW * len(days) + 28 + 44 * n, note, 18)
 
     y = height - 190
     ax.plot([60, 1020], [y - 36, y - 36], color=OFF, lw=1)
+    write(60, y, "Temperature", 14, weight="bold")
+    write(290, y, f"{COLD}°", 14, DIM, "right")
+    bar(ax, 310, 530, y, [tint(COLD + n * (HOT - COLD) / 40) for n in range(41)], 12)
+    write(550, y, f"{HOT}°", 14, DIM)
+    y += 44
     write(60, y, "Rain", 14, weight="bold")
     for x, name in ((230, "light"), (365, "moderate"), (550, "heavy")):
         bar(ax, x, x + 40, y, [RAIN[name]])
         write(x + 54, y, name, 14, DIM)
     dots(ax, 690, 729, y, RAIN["moderate"])
-    write(744, y, "maybe, or time unsure", 14, DIM)
-    y += 44
-    write(60, y, "Temperature", 14, weight="bold")
-    write(290, y, f"{COLD}°", 14, DIM, "right")
-    bar(ax, 310, 530, y, [tint(COLD + n * (HOT - COLD) / 40) for n in range(41)], 12)
-    write(550, y, f"{HOT}°", 14, DIM)
+    write(744, y, "unsure", 14, DIM)
     if any("snow" in f.falling(d["words"]) for d in days):
-        flakes(ax, [690, 710, 730], [y] * 3, 60)
-        write(744, y, "snow", 14, DIM)
+        flakes(ax, [870, 890, 910], [y] * 3, 60)
+        write(924, y, "snow", 14, DIM)
     y += 44
-    write(60, y, "Wind", 14, weight="bold")
-    write(225, y, "bold orange", 14, STRONG, weight="bold")
-    write(375, y, f"gusts of {WINDY} km/h or more", 14, DIM)
+    write(60, y, "Gusts", 14, weight="bold")
+    write(230, y, "strongest in each 6 hours, km/h", 14, DIM)
+    write(690, y, "orange", 14, STRONG, weight="bold")
+    write(785, y, f"{WINDY} or more", 14, DIM)
     write(60, height - 44, "Personal forecast, not an official warning. Data: Open-Meteo.com", 14, DIM)
     fig.savefig(path, facecolor=BACK)
     plt.close(fig)

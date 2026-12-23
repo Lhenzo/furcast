@@ -32,6 +32,11 @@ hourly[f"temperature_2m_{f.MODELS[0]['id']}"] = [30] * 20 + [None] * 4
 assert f.day_temperatures(hourly, 0) == [5, 6, 9, 7]
 assert f.day_temperatures(hourly, 1) is None
 
+# Gusts: the strongest of each part, stamped at the end of the hour. Models without gusts are skipped
+hourly = {f"wind_gusts_10m_{m['id']}": [99] + [20] * 5 + [30] + [10] * 6 + [70] * 6 + [40] * 6 for m in f.MODELS[1:]}
+assert f.day_gusts(hourly, 0) == [30, 10, 70, 40]
+assert f.day_gusts(hourly, 1) is None
+
 # A short-range model has no vote on day 6
 assert all(not m["fine"] for _, _, m in f.votes(fake(lambda m: 0), "rain", 6))
 
@@ -119,6 +124,9 @@ if cards:
     # The models give the shape of the day, your text gives the coldest and warmest values
     assert cards.day_curve({"tmin": 4, "tmax": 10}, [9.4, 8.8, 8.0, 5.4]) == [10, 9, 8, 4]
     assert cards.day_curve({"tmin": 4, "tmax": 10}, None) is None
+    # Same for gusts: raise the number in your text and the four values follow
+    assert cards.day_gusts({"gust": 80}, [20, 30, 40, 10]) == [40, 60, 80, 20]
+    assert cards.day_gusts({"gust": 80}, None) is None
 
 # One-shot list: any case or spacing, no doubles, empty means every city of config.toml
 assert [c["name"] for c in f.pick_cities(" nice,PARIS , Nice,")] == ["Nice", "Paris"]

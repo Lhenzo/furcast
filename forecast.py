@@ -85,7 +85,7 @@ def fetch(city):
             "timezone": city["tz"],
             "forecast_days": SHOWN_DAYS + 1,
             "daily": ",".join(v for v, _ in VARS.values()),
-            "hourly": "precipitation,temperature_2m",
+            "hourly": "precipitation,temperature_2m,wind_gusts_10m",
             "models": ",".join(m["id"] for m in MODELS),
         },
     )
@@ -109,6 +109,7 @@ def fetch(city):
     if len(out["rain"]) < 5:
         raise RuntimeError(f"{city['name']}: only {len(out['rain'])} models returned data")
     out["temp6h"] = [day_temperatures(hourly, day) for day in range(len(out["days"]))]
+    out["gust6h"] = [day_gusts(hourly, day) for day in range(len(out["days"]))]
     return out
 
 
@@ -121,6 +122,19 @@ def day_temperatures(hourly, day):
             found.append((hours, m["weight"][band(day)]))
     parts = range(0, 24, 6)
     return [round(weighted_median([(sum(h[p : p + 6]) / 6, w) for h, w in found]), 1) for p in parts] if found else None
+
+
+def day_gusts(hourly, day):
+    """Strongest gust in each of the PARTS of a day: weighted median of the models."""
+    parts = []
+    for p in range(day * 24 + 1, day * 24 + 25, 6):  # an hour of gusts is stamped at its end, like rain
+        found = []
+        for m in MODELS:
+            hours = [v for v in (hourly.get(f"wind_gusts_10m_{m['id']}") or [])[p : p + 6] if v is not None]
+            if len(hours) >= 5 and m["weight"][band(day)]:
+                found.append((max(hours), m["weight"][band(day)]))
+        parts.append(round(weighted_median(found)) if found else None)
+    return None if None in parts else parts
 
 
 def three_hours(hours):
@@ -446,8 +460,9 @@ def final(body_file, day):
             from cards import draw
 
             data = models.get(name, {})
-            temps = {str(date.fromisoformat(d).day): t for d, t in zip(data.get("days", []), data.get("temp6h", []))}
-            draw(name, c["text"], temps, ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"))
+            numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
+            temps, gusts = (dict(zip(numbers, data.get(key, []))) for key in ("temp6h", "gust6h"))
+            draw(name, c["text"], temps, gusts, ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"))
             print(image("forecast", stamp, {"name": name}, "card") + "\n")
         except Exception as error:  # the text is saved and can still be pasted
             print(f"No image: {error!r}\n")

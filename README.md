@@ -15,7 +15,7 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 
 | Path | Content | When |
 |---|---|---|
-| `data/raw/<date>.json` | Every model's forecast, with rain per hour and per 3 hours, about 86 KB a day | Daily |
+| `data/raw/<date>.json` | Every model's forecast, with rain per hour and per 3 hours, about 88 KB a day | Daily |
 | `data/charts/<date>-<time>-<city>-rain.png`, `-spread.png` | The two charts of each city, about 260 KB per issue | When an issue opens |
 | `data/charts/<date>-<time>-<city>-card.png` | The image for WhatsApp | When you close the issue |
 | `data/final/<date>.json` | Your edited message, its numbers, and when and how hard it rains | When you close the issue |
@@ -32,6 +32,10 @@ GitHub's machine is wiped after each run, so `save.sh` stores results in this re
 - **Every model, each day**: one dot per model, colored by weather service, bigger when it has more votes. The black line is the draft. A model far from the draft is named.
 
 Exact numbers are folded below the charts.
+
+## Reading the card
+
+Temperature, rain and gusts share one axis: four columns of 6 hours. The models give the shape of the day, your text gives the numbers: the coldest, warmest and strongest values on the card are always the ones you wrote.
 
 ## The image for WhatsApp
 
