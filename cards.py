@@ -15,17 +15,23 @@ from PIL import Image  # comes with matplotlib
 
 import forecast as f
 
-W, ROW, TOP, LEGEND = 1080, 214, 240, 162  # pixels
+W, ROW, TOP, LEGEND = 1080, 222, 240, 162  # pixels
 BACK, PANEL, OFF, DIM, INK = "#eef2f6", "#ffffff", "#d3dbe5", "#6b7787", "#1d2733"
 SUN, CLOUD, STRONG = "#f5b82e", "#b9c5d3", "#c2500a"
-SNOW = "#5b7fb8"
+SNOW, MOON = "#5b7fb8", "#8793b8"
 RAIN = {"light": "#84b9f3", "moderate": "#257de0", "heavy": "#0e3d7e"}
 COLD, HOT = -10, 40  # °C, ends of the color scale
 HEAT = LinearSegmentedColormap.from_list(
     "heat", ["#4f7fd9", "#59b3cf", "#86c08a", "#f0b94a", "#dd5f3a"]
 )
-LEFT, COLUMN = 330, 172  # pixels, the shared 0 to 24h axis: one column per 6 hours
+LEFT, COLUMN = 346, 168  # pixels, the shared 0 to 24h axis: one column per 6 hours
 WINDY = 60  # km/h, gusts from here stand out
+FONTS = (  # size, characters per line, lines: your words get smaller only when you write more
+    (18, 16, 3),
+    (15, 20, 5),
+    (12.5, 24, 6),
+    (10.5, 27, 7),
+)
 DAY = re.compile(r"^(\w{3}) (\d{1,2}): (.*?)(-?\d+)/(-?\d+)°C(.*)$")
 
 
@@ -115,77 +121,102 @@ def day_gusts(day, parts):
     )
 
 
+def fallen(day, part):
+    """What falls in one part of the day, and whether it is unsure. Empty when dry."""
+    falls = f.falling(day["words"])
+    shown = falls or any(s in day["sky"] for s in "🌦🌧⛈🌩❄🌨")
+    wet = day["level"] or day["rain"] or (shown and "dry" not in day["words"].lower())
+    # "at some point": unsure for each part, but never shown as dry
+    anytime = bool(wet and not day["when"])
+    if part not in day["when"] and not anytime:
+        return set(), False
+    for signs, name in (("⛈🌩", "thunder"), ("❄🌨", "snow")):
+        if any(s in day["sky"] for s in signs):
+            falls = (falls or {"rain"}) | {name}
+    return falls or {"rain"}, day["maybe"] or anytime
+
+
+def skies(day, clouds):
+    """Sky of the four parts: 0 clear, 1 some clouds, 2 grey. From the models, unless your emoji is out of their range."""
+    has = lambda signs: any(s in day["sky"] for s in signs)
+    yours = next((n for n, signs in enumerate(("☀", "⛅🌤🌥", "☁")) if has(signs)), None)
+    if clouds:
+        found = [0 if c < 35 else 1 if c < 75 else 2 for c in clouds]
+        inside = yours is None or min(found) <= yours <= max(found)
+        return found if inside else [yours] * 4
+    if yours is None:
+        yours = 2 if has("🌧❄🌨⛈🌫") else 1
+    return [yours] * 4
+
+
+def foggy(day, part):
+    text = ", ".join(p for p in day["words"].lower().split(",") if "fog" in p)
+    if not text and "🌫" not in day["sky"]:
+        return False
+    return part in text or not any(p in text for p in f.PARTS)
+
+
+def star(ax, x, y, r, night):
+    """The sun, or a moon at night."""
+    if not night:
+        return ax.add_patch(Circle((x, y), r, color=SUN, lw=0))
+    outer = arc(x, y, r, 22, 276)
+    inner = arc(x + 0.5 * r, y - 0.3 * r, 0.8 * r, 240, 58)
+    moon = [(2 * x - a, b) for a, b in [*outer, *inner]]
+    ax.add_patch(Polygon(moon, color=MOON, lw=0))
+
+
 def cloud(ax, x, y):
     for center, radius in (
-        ((x - 20, y + 6), 17),
-        ((x + 2, y - 6), 25),
-        ((x + 24, y + 7), 16),
+        ((x - 16, y + 5), 13),
+        ((x + 1, y - 5), 19),
+        ((x + 18, y + 5), 13),
     ):
         ax.add_patch(Circle(center, radius, color=CLOUD, lw=0))
-    ax.add_patch(Rectangle((x - 20, y + 3), 44, 20, color=CLOUD, lw=0))
+    ax.add_patch(Rectangle((x - 16, y + 3), 34, 15, color=CLOUD, lw=0))
 
 
-def icon(ax, x, y, day):
-    """The emoji of the day gives the icon. Thunder, hail and snow in your words count too."""
-    falls = (
-        f.falling(day["words"]) if "dry" not in day["words"] or day["when"] else set()
-    )
-    has = lambda signs, *names: (
-        any(s in day["sky"] for s in signs) or any(n in falls for n in names)
-    )
-    thunder, hail, snow, fog = (
-        has("⛈🌩", "thunder"),
-        "hail" in falls,
-        has("❄🌨", "snow"),
-        has("🌫"),
-    )
-    rain = bool(day["level"]) or has("🌦🌧⛈", "rain", "shower", "drizzl", "sleet")
-    if has("☀") and not (thunder or hail or snow or rain):
-        return ax.add_patch(Circle((x, y + 10), 26, color=SUN, lw=0))
-    if not (thunder or hail or snow or rain or fog):
-        y += 12  # nothing falls from it: center the cloud in the row
-    if has("☀⛅🌤🌥🌦"):
-        ax.add_patch(Circle((x + 21, y - 17), 18, color=SUN, lw=0))
+def icon(ax, x, y, day, part, sky, night):
+    """Weather of one part of the day. What falls comes from your text, `sky` from `skies`."""
+    falls, unsure = fallen(day, part)
+    heavy, fog = falls and day["level"] == "heavy", not falls and foggy(day, part)
+    if not falls and not fog:
+        if sky == 0:
+            return star(ax, x, y, 21, night)
+        y += 15  # nothing falls from it: center the cloud
+    y -= 9
+    if sky < 2 and not heavy:
+        star(ax, x + (20 if night else 17), y - 13, 15, night)
     cloud(ax, x, y)
-    places = [(x - 19, y + 37), (x + 2, y + 43), (x + 23, y + 37)]
-    if thunder:
-        ax.add_patch(
-            Polygon(
-                [
-                    (x + 5, y + 20),
-                    (x - 11, y + 42),
-                    (x, y + 42),
-                    (x - 5, y + 60),
-                    (x + 15, y + 35),
-                    (x + 3, y + 35),
-                ],
-                color=SUN,
-                lw=0,
-            )
-        )
-        places = [(x - 23, y + 37), (x + 28, y + 37)]
-    if hail:
-        ax.scatter(
-            *zip(*places), s=70, color=RAIN["light"], edgecolor=RAIN["heavy"], lw=1.2
-        )
-    elif snow:
-        flakes(ax, *zip(*places))
-    elif rain:
-        heavy = day["level"] == "heavy"
-        drops = [
-            [(a + 3, b - 8 - 2 * heavy), (a - 3, b + 8 + 2 * heavy)] for a, b in places
-        ]
-        ax.add_collection(
-            LineCollection(
-                drops,
-                colors=RAIN["heavy" if heavy else "moderate"],
-                linewidths=5 if heavy else 3,
-                capstyle="round",
-            )
-        )
-    elif fog:
+    if fog:
         for n in range(2):
-            bar(ax, x - 30 + 8 * n, x + 24 + 8 * n, y + 34 + 14 * n, CLOUD, 6)
+            bar(ax, x - 24 + 6 * n, x + 18 + 6 * n, y + 27 + 11 * n, CLOUD, 5)
+    if not falls:
+        return
+    places = [(x - 15, y + 29), (x + 1, y + 33), (x + 17, y + 29)]
+    if "thunder" in falls:
+        bolt = [(4, 14), (-9, 31), (0, 31), (-4, 46), (12, 26), (3, 26)]
+        ax.add_patch(Polygon([(x + a, y + b) for a, b in bolt], color=SUN, lw=0))
+        places = [(x - 18, y + 29), (x + 21, y + 29)]
+    elif unsure:
+        places = places[1:2]  # a single drop
+    if "hail" in falls:
+        return ax.scatter(
+            *zip(*places), s=42, color=RAIN["light"], edgecolor=RAIN["heavy"], lw=1
+        )
+    if "snow" in falls:
+        mixed = "rain" in falls and len(places) == 3
+        flakes(ax, *zip(*(places[::2] if mixed else places)), 60)
+        places = places[1:2] if mixed else []
+    tall = 8 if heavy else 6
+    ax.add_collection(
+        LineCollection(
+            [[(a + 2.5, b - tall), (a - 2.5, b + tall)] for a, b in places],
+            colors=RAIN["heavy" if heavy else "moderate"],
+            linewidths=4 if heavy else 2.6,
+            capstyle="round",
+        )
+    )
 
 
 def flakes(ax, xs, ys, size=90):
@@ -194,14 +225,9 @@ def flakes(ax, xs, ys, size=90):
 
 def strip(ax, start, end, y, day, part):
     """What falls in one part of the day: a line, dots when unsure, flakes for snow, grey for nothing."""
-    falls = f.falling(day["words"])
-    wet = day["level"] or day["rain"] or (falls and "dry" not in day["words"].lower())
-    anytime = (
-        wet and not day["when"]
-    )  # "at some point": unsure for each part, but never shown as dry
-    if part not in day["when"] and not anytime:
+    falls, unsure = fallen(day, part)
+    if not falls:
         return bar(ax, start, end, y, OFF)
-    unsure = day["maybe"] or anytime
     if "snow" in falls and "rain" not in falls:
         gap = 40 if unsure else 20
         xs = [start + 5 + gap * n for n in range(int((end - start - 10) / gap) + 1)]
@@ -249,8 +275,8 @@ def arrow(ax, x, y, angle, color):
     ax.add_collection(LineCollection(lines, colors=color, lw=1.9, capstyle="round"))
 
 
-def draw(city, text, temps, gusts, winds, path):
-    """`temps`, `gusts`, `winds`: {day number: [temperature, strongest gust, its direction] of each part of the day}, from the models."""
+def draw(city, text, models, path):
+    """`models`: {day number: {"temp6h": one value per part of the day, "cloud6h", "gust6h", "wind6h", "night6h"}}."""
     title, days, notes = read(text)
     if not days:
         raise ValueError("no readable day")
@@ -289,16 +315,26 @@ def draw(city, text, temps, gusts, winds, path):
                 lw=0,
             )
         )
-        write(70, y + 70, d["name"].upper(), 17, DIM)
-        write(70, y + 118, d["number"], 31)
-        icon(ax, 208, y + 82, d)
-        curve = day_curve(d, temps.get(d["number"]))
+        write(66, y + 40, d["name"].upper(), 17, DIM)
+        write(140, y + 38, d["number"], 26)
+        for size, width, most in FONTS:
+            if len(wrap(d["words"], width)) <= most:
+                break
+        color = DIM if d["words"] == "dry" else INK
+        lines = wrap(d["words"], width, max_lines=most, placeholder=" …")
+        for n, words in enumerate(lines):
+            write(66, y + 82 + 1.6 * size * n, words, size, color)
+        found = models.get(d["number"], {})
+        curve = day_curve(d, found.get("temp6h"))
+        sky = skies(d, found.get("cloud6h"))
+        nights = found.get("night6h") or [True, False, False, True]
         for n, part in enumerate(f.PARTS):
             x, end = LEFT + 5 + COLUMN * n, LEFT - 5 + COLUMN * (n + 1)
+            icon(ax, (x + end) / 2, y + 44, d, part, sky[n], nights[n])
             if curve:
                 ax.add_patch(
                     FancyBboxPatch(
-                        (x, y + 18),
+                        (x, y + 82),
                         end - x,
                         44,
                         boxstyle="round,pad=0,rounding_size=10",
@@ -306,12 +342,12 @@ def draw(city, text, temps, gusts, winds, path):
                         lw=0,
                     )
                 )
-                write((x + end) / 2, y + 41, f"{curve[n]}°", 21, INK, "center")
-            strip(ax, x + 5, end - 5, y + 84, d, part)
+                write((x + end) / 2, y + 105, f"{curve[n]}°", 21, INK, "center")
+            strip(ax, x + 5, end - 5, y + 148, d, part)
         if not curve:  # no hourly data for this day: only what the text says
             ax.add_patch(
                 FancyBboxPatch(
-                    (LEFT + 5, y + 18),
+                    (LEFT + 5, y + 82),
                     4 * COLUMN - 10,
                     44,
                     boxstyle="round,pad=0,rounding_size=10",
@@ -321,43 +357,27 @@ def draw(city, text, temps, gusts, winds, path):
             )
             write(
                 LEFT + 2 * COLUMN,
-                y + 41,
+                y + 105,
                 f"{d['tmin']}° to {d['tmax']}°",
                 21,
                 INK,
                 "center",
             )
-        signs = [*thermometer(LEFT - 28, y + 41), *drops(LEFT - 28, y + 84)]
+        signs = [*thermometer(LEFT - 28, y + 105), *drops(LEFT - 28, y + 148)]
         if d["gust"] is not None:
-            signs += wind(LEFT - 28, y + 122)
-            blow = day_gusts(d, gusts.get(d["number"])) or [d["gust"]]
-            angles = winds.get(d["number"]) if len(blow) == 4 else None
+            signs += wind(LEFT - 28, y + 184)
+            blow = day_gusts(d, found.get("gust6h")) or [d["gust"]]
+            angles = found.get("wind6h") if len(blow) == 4 else None
             for n, g in enumerate(blow):  # one value alone sits in the middle
                 x = LEFT + 4 * COLUMN * (n + 0.5) / len(blow)
                 color = STRONG if g >= WINDY else DIM
                 if angles:
                     if angles[n] is not None:
-                        arrow(ax, x - 62, y + 122, angles[n], color)
+                        arrow(ax, x - 62, y + 184, angles[n], color)
                     x += 14  # also without an arrow, to keep the numbers aligned
                 weight = "bold" if g >= WINDY else "normal"
-                write(x, y + 122, f"{g} km/h", 16, color, "center", weight)
+                write(x, y + 184, f"{g} km/h", 16, color, "center", weight)
         ax.add_collection(LineCollection(signs, colors=DIM, lw=1.7, capstyle="round"))
-        for size, width in (
-            (19, 48),
-            (16, 59),
-            (13, 70),
-        ):  # smaller only when you wrote more
-            lines = wrap(d["words"], width)
-            if len(lines) <= {19: 1, 16: 2, 13: 3}[size]:
-                break
-        for n, words in enumerate(lines[:3]):
-            write(
-                LEFT + 5,
-                y + 165 + 1.5 * size * (n - (len(lines[:3]) - 1) / 2),
-                words,
-                size,
-                DIM if d["words"] == "dry" else INK,
-            )
     for n, note in enumerate(notes):
         write(60, TOP + ROW * len(days) + 28 + 44 * n, note, 18)
 

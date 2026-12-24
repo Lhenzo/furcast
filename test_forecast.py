@@ -36,8 +36,13 @@ hourly = {
     f"temperature_2m_{m['id']}": [5] * 6 + [6] * 6 + [9] * 6 + [7] * 6 for m in f.MODELS
 }
 hourly[f"temperature_2m_{f.MODELS[0]['id']}"] = [30] * 20 + [None] * 4
-assert f.day_temperatures(hourly, 0) == [5, 6, 9, 7]
-assert f.day_temperatures(hourly, 1) is None
+assert f.day_averages(hourly, "temperature_2m", 0) == [5, 6, 9, 7]
+assert f.day_averages(hourly, "temperature_2m", 1) is None
+
+# Winter: dark until 8:00 and from 17:00, so the morning is a day and the evening a night
+hourly = {f"is_day_{f.MODELS[3]['id']}": [0] * 9 + [1] * 8 + [0] * 7}
+assert f.day_nights(hourly, 0) == [True, False, False, True]
+assert f.day_nights(hourly, 1) is None
 
 # Gusts: the strongest of each part, stamped at the end of the hour. Models without gusts are skipped
 hourly = {
@@ -213,6 +218,26 @@ if cards:
     # Same for gusts: raise the number in your text and the four values follow
     assert cards.day_gusts({"gust": 80}, [20, 30, 40, 10]) == [40, 60, 80, 20]
     assert cards.day_gusts({"gust": 80}, None) is None
+    # Icons: what falls comes from your text and emoji, the sky from the models unless your emoji disagrees
+    day["sky"] = "⛈️"
+    assert cards.fallen(day, "morning") == ({"rain", "thunder"}, False)
+    assert cards.fallen(day, "evening") == (set(), False)
+    only = {
+        "sky": "🌧️",
+        "words": "",
+        "level": None,
+        "rain": None,
+        "when": [],
+        "maybe": False,
+    }
+    assert cards.fallen(only, "morning") == ({"rain"}, True)
+    assert cards.fallen({**only, "words": "dry"}, "morning") == (set(), False)
+    assert cards.skies({"sky": "⛅"}, [10, 50, 90, 90]) == [0, 1, 2, 2]
+    assert cards.skies({"sky": "⛅"}, [10, 10, 90, 90]) == [0, 0, 2, 2]
+    assert cards.skies({"sky": "☀️"}, [40, 50, 90, 90]) == [0] * 4
+    assert cards.skies({"sky": "🌧️"}, None) == [2] * 4
+    fog = {"sky": "☁️", "words": "fog in the morning, dry"}
+    assert [cards.foggy(fog, p) for p in f.PARTS] == [False, True, False, False]
 
 # One-shot list: any case or spacing, no doubles, empty means every city of config.toml
 assert [c["name"] for c in f.pick_cities(" nice,PARIS , Nice,")] == ["Nice", "Paris"]

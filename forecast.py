@@ -103,7 +103,7 @@ def fetch(city):
             "timezone": city["tz"],
             "forecast_days": SHOWN_DAYS + 1,
             "daily": ",".join(v for v, _ in VARS.values()),
-            "hourly": "precipitation,temperature_2m,wind_gusts_10m,wind_direction_10m",
+            "hourly": "precipitation,temperature_2m,wind_gusts_10m,wind_direction_10m,cloud_cover,is_day",
             "models": ",".join(m["id"] for m in MODELS),
         },
     )
@@ -130,19 +130,20 @@ def fetch(city):
         raise RuntimeError(
             f"{city['name']}: only {len(out['rain'])} models returned data"
         )
-    out["temp6h"] = [day_temperatures(hourly, day) for day in range(len(out["days"]))]
-    out["gust6h"] = [day_gusts(hourly, day) for day in range(len(out["days"]))]
-    out["wind6h"] = [day_directions(hourly, day) for day in range(len(out["days"]))]
+    days = range(len(out["days"]))
+    out["temp6h"] = [day_averages(hourly, "temperature_2m", day) for day in days]
+    out["cloud6h"] = [day_averages(hourly, "cloud_cover", day) for day in days]
+    out["gust6h"] = [day_gusts(hourly, day) for day in days]
+    out["wind6h"] = [day_directions(hourly, day) for day in days]
+    out["night6h"] = [day_nights(hourly, day) for day in days]
     return out
 
 
-def day_temperatures(hourly, day):
-    """Average temperature in each of the PARTS of a day: weighted median of the models."""
+def day_averages(hourly, variable, day):
+    """Average temperature or cloud cover in each of the PARTS of a day: weighted median of the models."""
     found = []
     for m in MODELS:
-        hours = (hourly.get(f"temperature_2m_{m['id']}") or [])[
-            day * 24 : day * 24 + 24
-        ]
+        hours = (hourly.get(f"{variable}_{m['id']}") or [])[day * 24 : day * 24 + 24]
         if len(hours) == 24 and None not in hours and m["weight"][band(day)]:
             found.append((hours, m["weight"][band(day)]))
     parts = range(0, 24, 6)
@@ -197,6 +198,15 @@ def day_directions(hourly, day):
         agree = total and math.hypot(x, y) / total >= SAME_WAY
         parts.append(round(math.degrees(math.atan2(x, y))) % 360 if agree else None)
     return parts
+
+
+def day_nights(hourly, day):
+    """Which of the PARTS of a day are mostly dark. The sun is the same for every model: the first one that knows is enough."""
+    for m in MODELS:
+        light = (hourly.get(f"is_day_{m['id']}") or [])[day * 24 : day * 24 + 24]
+        if len(light) == 24 and None not in light:
+            return [sum(light[p : p + 6]) < 3 for p in range(0, 24, 6)]
+    return None
 
 
 def three_hours(hours):
@@ -639,16 +649,14 @@ def final(body_file, day):
 
             data = saved([name], date.fromisoformat(day)).get(name, {})
             numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
-            temps, gusts, winds = (
-                dict(zip(numbers, data.get(key, [])))
-                for key in ("temp6h", "gust6h", "wind6h")
-            )
+            models = {n: {} for n in numbers}
+            for key in ("temp6h", "cloud6h", "gust6h", "wind6h", "night6h"):
+                for n, parts in zip(numbers, data.get(key, [])):
+                    models[n][key] = parts
             draw(
                 name,
                 c["text"],
-                temps,
-                gusts,
-                winds,
+                models,
                 ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"),
             )
             print(image("forecast", stamp, {"name": name}, "card") + "\n")
