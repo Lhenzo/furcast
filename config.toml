@@ -31,7 +31,7 @@ meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/nice_franc
 # Weights are a starting guess: change them when the scorecard says so.
 # Models from one family repeat each other, so they share votes instead of each getting full weight.
 # fine = true: mesh of about 5 km or less, simulates showers instead of estimating them.
-# basis: "documented" (source in README), "yours" (your experience, to be tested), "general" (follows from mesh or type).
+# basis: "documented" (source in docs/method.md), "experience" (my own, to be tested), "general" (follows from mesh or type).
 
 [[models]]
 id = "meteofrance_arome_france_hd"
@@ -110,15 +110,15 @@ id = "dwd_icon_eu"
 name = "ICON-EU 6.5 km"
 fine = false
 weight = [1, 2, 1]
-basis = "yours"
-note = "You rate ICON for wind and rain. Published checks are mixed: light rain too often, strong gusts too rarely."
+basis = "experience"
+note = "Good for wind and rain in my experience. Published checks are mixed: light rain too often, strong gusts too rarely."
 
 [[models]]
 id = "dwd_icon_global"
 name = "ICON 13 km"
 fine = false
 weight = [0.5, 1, 2]
-basis = "yours"
+basis = "experience"
 note = "Same family as ICON-EU, so its agreement counts for little before day 5."
 
 [[models]]
@@ -150,8 +150,8 @@ id = "gfs_global"
 name = "GFS"
 fine = false
 weight = [0.5, 1, 2]
-basis = "yours"
-note = "You find it poor for short-range rain. Useful as an independent voice from day 4."
+basis = "experience"
+note = "Poor for short-range rain in my experience. Useful as an independent voice from day 4."
 
 [[models]]
 id = "ncep_aigfs025"

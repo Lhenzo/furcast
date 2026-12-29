@@ -46,6 +46,15 @@ VARS = {  # name: (Open-Meteo variable, table title)
     "tmin": ("temperature_2m_min", "Min temperature (°C)"),
     "cloud": ("cloud_cover_mean", "Cloud cover (%)"),
 }
+EDITING = """<details><summary>How to correct this draft</summary>
+
+1. Edit the text blocks: `...`, then Edit. Keep the shape of each line, with commas between the parts: `Mon 28: 🌦️ 4/9°C, light rain in the morning (2 mm), gusts 40 km/h`
+2. Words with a meaning: dry, maybe, light, moderate, heavy, early hours, morning, afternoon, evening, all day. Other sentences, on a day or on their own line, are shown as written.
+3. Close the issue: a comment shows one image per city. To change an image, reopen, edit and close again.
+
+[Full guide](../blob/main/docs/usage.md)
+
+</details>"""
 LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 
 
@@ -521,17 +530,17 @@ def image(alt, stamp, city, kind):
 
 def build_issue(forecasts, days, stamp=None):
     """`stamp`: start of the chart file names, or None for no charts."""
+    names = [city["name"] for city, _ in forecasts]
+    names = " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
     parts = [
-        "Edit the text blocks (pencil or `...` then Edit), then **close this issue**: a comment gives you one image per city, "
-        "drawn from your text, and your version is saved for the scorecard. To change an image, reopen, edit and close again. Keep the `Mon 28: ... 4/9°C, light rain in the morning (2 mm), gusts 40 km/h` shape, with commas between the parts. "
-        "Words it reads: dry, maybe, light, moderate, heavy, early hours, morning, afternoon, evening, all day. "
-        "Sentences you add, on a day or on other lines, are shown on the image too."
+        f"7-day forecast for **{names}**, drafted from {len(MODELS)} weather models. "
+        "This draft is corrected by hand. Once the issue is closed, the final forecast is in the last comment, as one image per city."
     ]
     for city, data in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
         if "found" in city:
             parts.append(
-                f"Place found: **{city['found']}**. If that is the wrong one, add yours to `config.toml` with its coordinates."
+                f"Place found: **{city['found']}**. If it is the wrong one, add the right one to `config.toml` with its coordinates."
             )
         parts.append(f"**Look at these first**\n\n{checks(data, days)}")
         if stamp:
@@ -556,6 +565,7 @@ def build_issue(forecasts, days, stamp=None):
         f"| {m['name']} | {' / '.join(f'{w:g}' for w in m['weight'])} | {m['note']} | {m['basis']} |"
         for m in MODELS
     ]
+    parts.append(EDITING)
     parts.append(
         "<details><summary>Model guide</summary>\n\n"
         + "\n".join(guide)
@@ -660,9 +670,9 @@ def final(body_file, day):
     stamp = f"{datetime.now(ZoneInfo('Europe/Paris')):%Y-%m-%d-%H%M}"
     (ROOT / "data" / "charts").mkdir(parents=True, exist_ok=True)
     for name, c in cities.items():
-        print(
-            f"**{name}**: {len(c['days'])}/{SHOWN_DAYS} days readable for the scorecard\n"
-        )
+        print(f"## {name}\n")
+        if len(c["days"]) < SHOWN_DAYS:
+            print(f"⚠️ Only {len(c['days'])} of {SHOWN_DAYS} days could be read.\n")
         try:
             from cards import draw
 

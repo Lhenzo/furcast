@@ -12,7 +12,7 @@ on:
         description: 'Use the last saved data (today or yesterday) instead of asking the models again'
         type: boolean
   issues:
-    types: [closed] # saves your edited version
+    types: [closed] # saves the corrected text and draws the images
 
 permissions:
   contents: write

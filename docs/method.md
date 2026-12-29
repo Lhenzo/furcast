@@ -1,0 +1,35 @@
+# Method
+
+## One number from 20 models
+
+Each number is a weighted median of the models. Votes depend on how far ahead the day is: fine models (AROME, ICON-D2, UKV) lead for today and tomorrow, ECMWF leads later. ❓ means 30 to 70% of votes see at least 1 mm of rain. 🌙 means rain is likely overnight but midnight splits it, so each day alone looks unsure.
+
+A median is used rather than an average, so that one model far from the others cannot move the draft. Models of the same family tend to be wrong together, so they share votes. The votes are in `config.toml`: they are a starting guess, to be tuned once the scorecard exists.
+
+## Rain in words
+
+Rain is described from the models that see at least 1 mm that day:
+
+- **When**: early hours (0 to 6), morning (6 to 12), afternoon (12 to 18), evening (18 to 24). A part is named when at least half of their votes put 0.5 mm or more there. "At some point" means they agree on rain but not on when.
+- **How hard**: the wettest hour. Light is under 1 mm, moderate 1 to 4, heavy 4 or more. Both limits are choices, since agencies disagree: "heavy" starts at [1 mm per hour for Yr](https://hjelp.yr.no/hc/en-us/articles/115003696813-What-does-light-and-heavy-rain-mean) and [7.6 for the American Meteorological Society](https://glossary.ametsoc.org/w/index.php?curid=4721). Both are set at the top of `forecast.py`.
+- **Maybe**: 30 to 70% of votes see rain, and the text says what it looks like if it comes. Under 30%, the day is "dry".
+
+Models average rain over their grid, and several give only 3 or 6-hour steps later in the week, so real showers can be shorter and harder than the text says.
+
+## Look at these first
+
+At most three days per city, one line each, ranked by how much the answer changes the forecast:
+
+- **Rain or dry?** 30 to 70% of votes see rain, or on the first two days the fine and coarse models disagree. More important from 5 mm.
+- **How windy?** The middle 70% of votes are at least 20 km/h apart and reach 50 km/h or more.
+- **How warm?** The middle 70% of votes are at least 4°C apart.
+
+Only the middle of the votes counts, because with 20 models there is nearly always one far from the others late in the week. The remaining unsure days are only named.
+
+## Sources for model notes
+
+- AROME against ECMWF and ARPEGE: [Météo-France report, 2021](https://www.ecmwf.int/sites/default/files/elibrary/2021/81243-application-and-verification-ecmwf-products-2021-france_0.pdf). AROME "performs always better" than ECMWF HRES on a score combining gusts above 40 km/h and 6-hour rain. It covers France and is several years old.
+- ECMWF rain at a single point: [ECMWF user guide](https://confluence.ecmwf.int/x/9ZQlK).
+- ECMWF short-range rain and AIFS rain: [ECMWF Newsletter 187](https://www.ecmwf.int/en/newsletter/187/news/forecast-performance-2025).
+- ICON gusts and rain: DWD (2024) and COSMO (2019) slides, read only as search extracts, so weaker evidence.
+- In the model guide, "experience" marks my own observations and "general" what follows from the mesh or type of a model. Neither has been checked yet.
