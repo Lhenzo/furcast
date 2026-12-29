@@ -24,6 +24,7 @@ ROOT = Path(__file__).parent
 CONFIG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 MODELS = CONFIG["models"]
 SHOWN_DAYS = 7
+SHOWN_CHECKS = 3
 WET_MM = 1.0
 BLOCK_WET_MM = 0.3  # rain in 3 hours that counts as "raining" in the timing table
 PART_WET_MM = 0.5  # rain in 6 hours that counts as "raining" in the message
@@ -237,12 +238,13 @@ def votes(data, key, day):
     return found
 
 
-def weighted_median(pairs):
+def weighted_median(pairs, share=0.5):
+    """Value that `share` of the votes do not exceed: the median by default."""
     pairs = sorted((v, w) for v, w, *_ in pairs)
-    half, total = sum(w for _, w in pairs) / 2, 0
+    needed, total = sum(w for _, w in pairs) * share, 0
     for value, weight in pairs:
         total += weight
-        if total >= half:
+        if total >= needed:
             return value
     return None
 
@@ -384,40 +386,60 @@ def message(data, days):
     return "\n".join(lines)
 
 
-def checks(data, days):
-    """Days that deserve a human look, from the known limits of the models."""
-    out = []
-    for d, share in midnight_rain(data, days):
-        out.append(
-            f"**Night of {label(data['days'][d])} to {label(data['days'][d + 1])}**: {share:.0%} of weighted votes see rain "
-            "between 18:00 and 06:00. Midnight splits it over two days, so the doubt is more about when than if. See Rain timing."
-        )
+def doubts(data, days):
+    """What to decide on each unsure day: {day: [(importance, sentence)]}."""
+    found = {d: [] for d in days}
+    nights = {d for d, _ in midnight_rain(data, days)}
     for d in days:
-        day, rain = label(data["days"][d]), votes(data, "rain", d)
-        fine = [v for v in rain if v[2]["fine"]]
-        coarse = [v for v in rain if not v[2]["fine"]]
-        if (
-            d <= 1
-            and fine
-            and coarse
-            and abs(wet_share(fine) - wet_share(coarse)) >= 0.5
+        rain, s = votes(data, "rain", d), summary(data, d)
+        fine = wet_share([v for v in rain if v[2]["fine"]])
+        coarse = wet_share([v for v in rain if not v[2]["fine"]])
+        if d <= 1 and any(v[2]["fine"] for v in rain) and abs(fine - coarse) >= 0.5:
+            wet, dry = ("fine", "coarse") if fine > coarse else ("coarse", "fine")
+            found[d].append((
+                3,
+                f"rain or dry? The {wet} models see rain, the {dry} ones do not. "
+                "This close, lean towards the fine ones (AROME, ICON-D2, UKV).",
+            ))
+        elif d in nights:
+            after = label(data["days"][d + 1])
+            found[d].append((
+                2,
+                f"rain is likely overnight into {after}, at an unsure hour.",
+            ))
+        elif s["unsure"] and d - 1 not in nights:
+            mm = rain_detail(data, d)["mm"]
+            found[d].append((
+                2 if mm >= 5 else 1,
+                f"rain or dry? {s['wet']:.0%} of votes see rain, about {mm:.0f} mm.",
+            ))
+        for key, points, wide, question, unit in (
+            ("gust", 2, 20, "how windy?", " km/h"),
+            ("tmax", 1, 4, "how warm?", "°C"),
         ):
-            wetter = "fine-mesh" if wet_share(fine) > wet_share(coarse) else "coarse"
-            out.append(
-                f"**{day}**: only the {wetter} models see rain. At this range, lean towards the fine-mesh ones (AROME, ICON-D2, UKV)."
-            )
-        elif summary(data, d)["unsure"]:
-            out.append(
-                f"**{day}**: {wet_share(rain):.0%} of weighted votes see rain. Models split, your call."
-            )
-        for key, limit, unit in (("tmax", 5, "°C"), ("gust", 30, "km/h")):
-            found = [v for v, _, _ in votes(data, key, d)]
-            if found and max(found) - min(found) >= limit:
-                name = {"tmax": "max temperature", "gust": "gusts"}[key]
-                out.append(
-                    f"**{day}**: wide range for {name}, {min(found):.0f} to {max(found):.0f} {unit}."
-                )
-    return out or ["Nothing unusual: models broadly agree."]
+            # the middle 70% of votes, so that one model far from the others does not count
+            low, high = (weighted_median(votes(data, key, d), p) for p in (0.15, 0.85))
+            if low is None or high - low < wide or (key == "gust" and high < 50):
+                continue
+            found[d].append((
+                points,
+                f"{question} Most votes say {low:.0f} to {high:.0f}{unit}, the draft {s[key]:.0f}.",
+            ))
+    return {d: items for d, items in found.items() if items}
+
+
+def checks(data, days):
+    """The SHOWN_CHECKS most important unsure days, one line each. The nearest wins a tie."""
+    found = doubts(data, days)
+    ranked = sorted(found, key=lambda d: (-sum(n for n, _ in found[d]), d))
+    lines = []
+    for n, d in enumerate(ranked[:SHOWN_CHECKS], 1):
+        text = " ".join(t[0].upper() + t[1:] for _, t in found[d])
+        lines.append(f"{n}. **{label(data['days'][d])}**: {text}")
+    if rest := sorted(ranked[SHOWN_CHECKS:]):
+        names = ", ".join(label(data["days"][d]) for d in rest)
+        lines.append(f"\nLess important, also unsure: {names}.")
+    return "\n".join(lines) or "Nothing unusual: the models broadly agree."
 
 
 def table(data, key, days):
@@ -511,10 +533,7 @@ def build_issue(forecasts, days, stamp=None):
             parts.append(
                 f"Place found: **{city['found']}**. If that is the wrong one, add yours to `config.toml` with its coordinates."
             )
-        parts.append(
-            "**Look at these first**\n\n"
-            + "\n".join(f"- {c}" for c in checks(data, days))
-        )
+        parts.append(f"**Look at these first**\n\n{checks(data, days)}")
         if stamp:
             for kind, alt in (
                 ("rain", "rain timing in each model"),

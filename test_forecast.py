@@ -29,7 +29,21 @@ assert f.weighted_median([]) is None
 
 # Coarse models wet, fine-mesh dry: the day must be flagged
 flags = f.checks(fake(lambda m: 0 if m["fine"] else 4), range(1, 8))
-assert "only the coarse models see rain" in flags[0], flags
+assert flags.startswith("1. **Mon 28**: Rain or dry? The coarse models see rain"), flags
+
+# One model far from the others is not worth a look, half of the votes are
+wide = fake(lambda m: 0)
+assert f.checks(wide, range(1, 8)).startswith("Nothing unusual")
+wide["gust"]["jma_gsm"] = [120] * 8
+assert f.checks(wide, range(1, 8)).startswith("Nothing unusual")
+for n, m in enumerate(f.MODELS):
+    wide["gust"][m["id"]] = [40 + 40 * (n % 2)] * 8
+flags = f.checks(wide, range(1, 8))
+assert (
+    "How windy? Most votes say 40 to 80 km/h, the draft 40." in flags
+    and flags.count("**") == 2 * f.SHOWN_CHECKS
+)
+assert flags.endswith("also unsure: Thu 31, Fri 1, Sat 2, Sun 3."), flags
 
 # Temperatures by part of the day skip models that stop before the end of it
 hourly = {
