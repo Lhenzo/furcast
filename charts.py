@@ -1,4 +1,4 @@
-"""Charts for the issue: rain hour by hour, and one dot per model for each day. Needs matplotlib."""
+"""Charts comparing the models, for the issue. Needs matplotlib."""
 
 import matplotlib
 
@@ -6,13 +6,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from PIL import Image  # comes with matplotlib
+from PIL import Image
 
 import forecast as f
 
 INK, SOFT, GRID, NO_DATA = "#191919", "#666666", "#e4e4e4", "#ececec"
-RAIN = {"light": "#84b9f3", "moderate": "#257de0", "heavy": "#0e3d7e"}
-FAMILIES = [  # (name, start of model id, color), also the left to right order inside a day
+FAMILIES = [  # name, start of the model id, color
     ("ECMWF", ("ecmwf",), "#257de0"),
     ("Météo-France", ("meteofrance",), "#f47230"),
     ("DWD (ICON)", ("dwd",), "#00b894"),
@@ -20,12 +19,8 @@ FAMILIES = [  # (name, start of model id, color), also the left to right order i
     ("UK Met Office", ("ukmo",), "#ee7fac"),
     ("Others", ("",), "#8c8c8c"),
 ]
-PANELS = [
-    ("tmax", 5),
-    ("tmin", 5),
-    ("gust", 30),
-    ("rain", 5),
-]  # (variable, distance from the draft that earns a name)
+# variable, distance from the draft from which a model is named
+PANELS = [("tmax", 5), ("tmin", 5), ("gust", 30), ("rain", 5)]
 plt.rcParams.update({
     "font.size": 10,
     "text.color": INK,
@@ -43,13 +38,12 @@ def clean(ax):
 def save(fig, path):
     fig.savefig(path, dpi=110)
     plt.close(fig)
-    Image.open(path).convert("RGB").quantize(64).save(
-        path, optimize=True
-    )  # about 3 times smaller, the repository keeps them all
+    small = Image.open(path).convert("RGB").quantize(64)
+    small.save(path, optimize=True)
 
 
 def rain_chart(city, data, days, path):
-    """One row per model, one column per 3 hours, darker for harder rain. Top: share of votes with rain."""
+    """One row per model, one column per 3 hours. Top: share of votes with rain."""
     first, end = days[0] * 8, (days[-1] + 1) * 8
     models = [
         m
@@ -76,7 +70,13 @@ def rain_chart(city, data, days, path):
             if block >= f.BLOCK_WET_MM:
                 yes += weight
                 peak = max(h or 0 for h in data["rain1h"][m["id"]][x * 3 : x * 3 + 3])
-                ax.barh(row, 0.92, left=x + 0.04, height=0.8, color=RAIN[f.level(peak)])
+                ax.barh(
+                    row,
+                    0.92,
+                    left=x + 0.04,
+                    height=0.8,
+                    color=f.RAIN_COLORS[f.level(peak)],
+                )
         if total:
             top.bar(x + 0.5, 100 * yes / total, width=0.84, color="#666666")
     for a in (top, ax):
@@ -107,15 +107,15 @@ def rain_chart(city, data, days, path):
     )
     hours = [x for x in range(first, end) if x % 2 == 0 and x % 8]
     ax.set_xticks(hours, [f"{x % 8 * 3}h" for x in hours], fontsize=8)
-    keys = [Patch(color=c, label=f"{name} rain") for name, c in RAIN.items()] + [
-        Patch(color=NO_DATA, label="no data")
-    ]
+    keys = [
+        Patch(color=c, label=f"{name} rain") for name, c in f.RAIN_COLORS.items()
+    ] + [Patch(color=NO_DATA, label="no data")]
     fig.legend(handles=keys, loc="outside lower center", ncols=4, frameon=False)
     save(fig, path)
 
 
 def spread_chart(city, data, days, path):
-    """One dot per model and day, bigger with more votes. Black line: the draft."""
+    """One dot per model and day. Black line: the draft."""
     fig, axes = plt.subplots(
         len(PANELS), 1, figsize=(11, 10), sharex=True, layout="constrained"
     )
@@ -166,7 +166,7 @@ def spread_chart(city, data, days, path):
                     color=SOFT,
                 )
         ax.margins(y=0.12)
-        if key == "rain":  # or 0.2 mm fills the panel in a dry week
+        if key == "rain":  # keep a dry week flat
             ax.set_ylim(-0.5, max(5, ax.get_ylim()[1]))
     axes[0].set(xlim=(days[0] - 0.5, days[-1] + 0.5))
     axes[0].xaxis.set_ticks_position("top")
@@ -190,7 +190,7 @@ def spread_chart(city, data, days, path):
 
 
 def draw(forecasts, days, stamp):
-    """Write the charts of every city to data/charts."""
+    """Draw both charts of every city."""
     folder = f.ROOT / "data" / "charts"
     folder.mkdir(parents=True, exist_ok=True)
     for city, data in forecasts:

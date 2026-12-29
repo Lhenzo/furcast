@@ -1,4 +1,4 @@
-"""Phone-sized weather card, drawn from the text you edited. Needs matplotlib."""
+"""Phone-sized weather card, drawn from the corrected text. Needs matplotlib."""
 
 import math
 import re
@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Circle, FancyBboxPatch, Polygon, Rectangle
-from PIL import Image  # comes with matplotlib
+from PIL import Image
 
 import forecast as f
 
@@ -19,24 +19,20 @@ W, ROW, TOP, LEGEND = 1080, 222, 240, 162  # pixels
 BACK, PANEL, OFF, DIM, INK = "#eef2f6", "#ffffff", "#d3dbe5", "#6b7787", "#1d2733"
 SUN, CLOUD, STRONG = "#f5b82e", "#b9c5d3", "#c2500a"
 SNOW, MOON = "#5b7fb8", "#8793b8"
-RAIN = {"light": "#84b9f3", "moderate": "#257de0", "heavy": "#0e3d7e"}
-COLD, HOT = -10, 40  # °C, ends of the color scale
+RAIN = f.RAIN_COLORS
+COLD, HOT = -10, 40  # °C, ends of the colors
 HEAT = LinearSegmentedColormap.from_list(
     "heat", ["#4f7fd9", "#59b3cf", "#86c08a", "#f0b94a", "#dd5f3a"]
 )
-LEFT, COLUMN = 346, 168  # pixels, the shared 0 to 24h axis: one column per 6 hours
-WINDY = 60  # km/h, gusts from here stand out
-FONTS = (  # size, characters per line, lines: your words get smaller only when you write more
-    (18, 16, 3),
-    (15, 20, 5),
-    (12.5, 24, 6),
-    (10.5, 27, 7),
-)
+LEFT, COLUMN = 346, 168  # pixels, one column per 6 hours
+WINDY = 60  # km/h, gusts that stand out
+# size, characters per line, lines: long texts get smaller
+FONTS = ((18, 16, 3), (15, 20, 5), (12.5, 24, 6), (10.5, 27, 7))
 DAY = re.compile(r"^(\w{3}) (\d{1,2}): (.*?)(-?\d+)/(-?\d+)°C(.*)$")
 
 
 def read(text):
-    """Split a message into (title, days, notes). Notes are the lines you or the draft added around the days."""
+    """Split a message into title, days and notes, the other lines."""
     title, days, notes = "", [], []
     for line in filter(None, map(str.strip, text.splitlines())):
         if m := DAY.match(line):
@@ -71,12 +67,12 @@ def read(text):
 
 
 def plain(text):
-    """Without emoji, which the font cannot draw."""
+    """Without emoji: the font has none."""
     return re.sub(r"[^\x20-\u024f\u2010-\u2027°€]", "", text).strip()
 
 
 def bar(ax, start, end, y, color, width=8):
-    """A rounded line."""
+    """Rounded line."""
     ax.plot([start, end], [y, y], color=color, lw=width * 0.72, solid_capstyle="round")
 
 
@@ -93,12 +89,12 @@ def dots(ax, start, end, y, color):
 
 
 def tint(t):
-    """Background for a temperature: its color, softened so the number stays readable."""
+    """Soft background color of a temperature."""
     return [1 - 0.55 * (1 - c) for c in HEAT((t - COLD) / (HOT - COLD))[:3]]
 
 
 def day_curve(day, parts):
-    """Temperatures of the four parts of the day, stretched to the min and max of your text."""
+    """Temperature of each part of the day, stretched to the lowest and highest of the text."""
     if day["tmin"] == day["tmax"]:
         return [day["tmin"]] * 4
     if not parts or max(parts) == min(parts):
@@ -113,7 +109,7 @@ def day_curve(day, parts):
 
 
 def day_gusts(day, parts):
-    """Gusts of the four parts of the day, scaled so that the strongest is the one in your text."""
+    """Gust of each part of the day, scaled to the strongest of the text."""
     return (
         [round(p * day["gust"] / max(parts)) for p in parts]
         if parts and max(parts)
@@ -122,11 +118,11 @@ def day_gusts(day, parts):
 
 
 def fallen(day, part):
-    """What falls in one part of the day, and whether it is unsure. Empty when dry."""
+    """What falls in one part of the day, and whether it is unsure."""
     falls = f.falling(day["words"])
     shown = falls or any(s in day["sky"] for s in "🌦🌧⛈🌩❄🌨")
     wet = day["level"] or day["rain"] or (shown and "dry" not in day["words"].lower())
-    # "at some point": unsure for each part, but never shown as dry
+    # "at some point" is unsure everywhere, not dry
     anytime = bool(wet and not day["when"])
     if part not in day["when"] and not anytime:
         return set(), False
@@ -137,16 +133,16 @@ def fallen(day, part):
 
 
 def skies(day, clouds):
-    """Sky of the four parts: 0 clear, 1 some clouds, 2 grey. From the models, unless your emoji is out of their range."""
+    """0 clear, 1 some clouds, 2 grey, for each part of the day. The emoji wins when it is out of the range of the models."""
     has = lambda signs: any(s in day["sky"] for s in signs)
-    yours = next((n for n, signs in enumerate(("☀", "⛅🌤🌥", "☁")) if has(signs)), None)
+    emoji = next((n for n, signs in enumerate(("☀", "⛅🌤🌥", "☁")) if has(signs)), None)
     if clouds:
         found = [0 if c < 35 else 1 if c < 75 else 2 for c in clouds]
-        inside = yours is None or min(found) <= yours <= max(found)
-        return found if inside else [yours] * 4
-    if yours is None:
-        yours = 2 if has("🌧❄🌨⛈🌫") else 1
-    return [yours] * 4
+        if emoji is None or min(found) <= emoji <= max(found):
+            return found
+    if emoji is None:
+        emoji = 2 if has("🌧❄🌨⛈🌫") else 1
+    return [emoji] * 4
 
 
 def foggy(day, part):
@@ -177,13 +173,13 @@ def cloud(ax, x, y):
 
 
 def icon(ax, x, y, day, part, sky, night):
-    """Weather of one part of the day. What falls comes from your text, `sky` from `skies`."""
+    """Weather of one part of the day."""
     falls, unsure = fallen(day, part)
     heavy, fog = falls and day["level"] == "heavy", not falls and foggy(day, part)
     if not falls and not fog:
         if sky == 0:
             return star(ax, x, y, 21, night)
-        y += 15  # nothing falls from it: center the cloud
+        y += 15  # center the cloud
     y -= 9
     if sky < 2 and not heavy:
         star(ax, x + (20 if night else 17), y - 13, 15, night)
@@ -199,14 +195,14 @@ def icon(ax, x, y, day, part, sky, night):
         ax.add_patch(Polygon([(x + a, y + b) for a, b in bolt], color=SUN, lw=0))
         places = [(x - 18, y + 29), (x + 21, y + 29)]
     elif unsure:
-        places = places[1:2]  # a single drop
+        places = places[1:2]
     if "hail" in falls:
         return ax.scatter(
             *zip(*places), s=42, color=RAIN["light"], edgecolor=RAIN["heavy"], lw=1
         )
     if "snow" in falls:
         mixed = "rain" in falls and len(places) == 3
-        flakes(ax, *zip(*(places[::2] if mixed else places)), 60)
+        flakes(ax, *zip(*(places[::2] if mixed else places)))
         places = places[1:2] if mixed else []
     tall = 8 if heavy else 6
     ax.add_collection(
@@ -219,19 +215,19 @@ def icon(ax, x, y, day, part, sky, night):
     )
 
 
-def flakes(ax, xs, ys, size=90):
-    ax.scatter(xs, ys, s=size, color=SNOW, marker=(6, 2, 0), lw=1.6)
+def flakes(ax, xs, ys):
+    ax.scatter(xs, ys, s=60, color=SNOW, marker=(6, 2, 0), lw=1.6)
 
 
 def strip(ax, start, end, y, day, part):
-    """What falls in one part of the day: a line, dots when unsure, flakes for snow, grey for nothing."""
+    """Rain line of one part of the day."""
     falls, unsure = fallen(day, part)
     if not falls:
         return bar(ax, start, end, y, OFF)
     if "snow" in falls and "rain" not in falls:
         gap = 40 if unsure else 20
         xs = [start + 5 + gap * n for n in range(int((end - start - 10) / gap) + 1)]
-        return flakes(ax, xs, [y] * len(xs), 60)
+        return flakes(ax, xs, [y] * len(xs))
     color = RAIN[
         day["level"] or ("moderate" if falls & {"thunder", "hail"} else "light")
     ]
@@ -239,7 +235,7 @@ def strip(ax, start, end, y, day, part):
 
 
 def arc(x, y, r, start, end):
-    """Points on a circle, in degrees. 0 is right, 90 is down."""
+    """Points on a circle. 0° is right, 90° is down."""
     turn = [math.radians(start + (end - start) * n / 24) for n in range(25)]
     return [(x + r * math.cos(a), y + r * math.sin(a)) for a in turn]
 
@@ -266,7 +262,7 @@ def wind(x, y):
 
 
 def arrow(ax, x, y, angle, color):
-    """Points where the wind goes. `angle` is where it comes from: 0 is north, 90 is east."""
+    """Points where the wind goes. `angle` is where it comes from, 0° is north."""
     a = math.radians(angle)
     dx, dy = -math.sin(a), math.cos(a)
     tip, tail = (x + 11 * dx, y + 11 * dy), (x - 11 * dx, y - 11 * dy)
@@ -276,7 +272,7 @@ def arrow(ax, x, y, angle, color):
 
 
 def draw(city, text, models, path):
-    """`models`: {day number: {"temp6h": one value per part of the day, "cloud6h", "gust6h", "wind6h", "night6h"}}."""
+    """`models`: {day number: {"temp6h": one value per part of the day, "cloud6h": ...}}."""
     title, days, notes = read(text)
     if not days:
         raise ValueError("no readable day")
@@ -287,15 +283,13 @@ def draw(city, text, models, path):
     ax.axis("off")
 
     def write(x, y, words, size, color=INK, ha="left", weight="normal"):
-        ax.text(
-            x,
-            y,
-            words,
-            fontsize=size,
-            color=color,
-            ha=ha,
-            va="center_baseline",
-            weight=weight,
+        style = {"fontsize": size, "color": color, "weight": weight}
+        ax.text(x, y, words, ha=ha, va="center_baseline", **style)
+
+    def box(x, y, width, height, radius, color):
+        style = f"round,pad=0,rounding_size={radius}"
+        ax.add_patch(
+            FancyBboxPatch((x, y), width, height, boxstyle=style, color=color, lw=0)
         )
 
     write(60, 76, city, 36, weight="bold")
@@ -305,16 +299,7 @@ def draw(city, text, models, path):
 
     for i, d in enumerate(days):
         y = TOP + ROW * i
-        ax.add_patch(
-            FancyBboxPatch(
-                (40, y),
-                W - 80,
-                ROW - 14,
-                boxstyle="round,pad=0,rounding_size=18",
-                color=PANEL,
-                lw=0,
-            )
-        )
+        box(40, y, W - 80, ROW - 14, 18, PANEL)
         write(66, y + 40, d["name"].upper(), 17, DIM)
         write(140, y + 38, d["number"], 26)
         for size, width, most in FONTS:
@@ -329,52 +314,28 @@ def draw(city, text, models, path):
         sky = skies(d, found.get("cloud6h"))
         nights = found.get("night6h") or [True, False, False, True]
         for n, part in enumerate(f.PARTS):
-            x, end = LEFT + 5 + COLUMN * n, LEFT - 5 + COLUMN * (n + 1)
-            icon(ax, (x + end) / 2, y + 44, d, part, sky[n], nights[n])
+            x = LEFT + COLUMN * n
+            icon(ax, x + COLUMN / 2, y + 44, d, part, sky[n], nights[n])
             if curve:
-                ax.add_patch(
-                    FancyBboxPatch(
-                        (x, y + 82),
-                        end - x,
-                        44,
-                        boxstyle="round,pad=0,rounding_size=10",
-                        color=tint(curve[n]),
-                        lw=0,
-                    )
-                )
-                write((x + end) / 2, y + 105, f"{curve[n]}°", 21, INK, "center")
-            strip(ax, x + 5, end - 5, y + 148, d, part)
-        if not curve:  # no hourly data for this day: only what the text says
-            ax.add_patch(
-                FancyBboxPatch(
-                    (LEFT + 5, y + 82),
-                    4 * COLUMN - 10,
-                    44,
-                    boxstyle="round,pad=0,rounding_size=10",
-                    color=tint((d["tmin"] + d["tmax"]) / 2),
-                    lw=0,
-                )
-            )
-            write(
-                LEFT + 2 * COLUMN,
-                y + 105,
-                f"{d['tmin']}° to {d['tmax']}°",
-                21,
-                INK,
-                "center",
-            )
+                box(x + 5, y + 82, COLUMN - 10, 44, 10, tint(curve[n]))
+                write(x + COLUMN / 2, y + 105, f"{curve[n]}°", 21, INK, "center")
+            strip(ax, x + 10, x + COLUMN - 10, y + 148, d, part)
+        if not curve:  # no data from the models
+            middle, span = (d["tmin"] + d["tmax"]) / 2, f"{d['tmin']}° to {d['tmax']}°"
+            box(LEFT + 5, y + 82, 4 * COLUMN - 10, 44, 10, tint(middle))
+            write(LEFT + 2 * COLUMN, y + 105, span, 21, INK, "center")
         signs = [*thermometer(LEFT - 28, y + 105), *drops(LEFT - 28, y + 148)]
         if d["gust"] is not None:
             signs += wind(LEFT - 28, y + 184)
             blow = day_gusts(d, found.get("gust6h")) or [d["gust"]]
             angles = found.get("wind6h") if len(blow) == 4 else None
-            for n, g in enumerate(blow):  # one value alone sits in the middle
+            for n, g in enumerate(blow):
                 x = LEFT + 4 * COLUMN * (n + 0.5) / len(blow)
                 color = STRONG if g >= WINDY else DIM
                 if angles:
                     if angles[n] is not None:
                         arrow(ax, x - 62, y + 184, angles[n], color)
-                    x += 14  # also without an arrow, to keep the numbers aligned
+                    x += 14
                 weight = "bold" if g >= WINDY else "normal"
                 write(x, y + 184, f"{g} km/h", 16, color, "center", weight)
         ax.add_collection(LineCollection(signs, colors=DIM, lw=1.7, capstyle="round"))
@@ -390,22 +351,15 @@ def draw(city, text, models, path):
     dots(ax, 690, 729, y, RAIN["moderate"])
     write(744, y, "unsure", 14, DIM)
     if any("snow" in f.falling(d["words"]) for d in days):
-        flakes(ax, [870, 890, 910], [y] * 3, 60)
+        flakes(ax, [870, 890, 910], [y] * 3)
         write(924, y, "snow", 14, DIM)
     write(60, height - 44, "Furcast", 14, weight="bold")
-    write(
-        230,
-        height - 44,
-        "Forecast by Lorenzo Furlan, not an official warning. Data: Open-Meteo.com",
-        14,
-        DIM,
+    signature = (
+        "Forecast by Lorenzo Furlan, not an official warning. Data: Open-Meteo.com"
     )
+    write(230, height - 44, signature, 14, DIM)
     fig.savefig(path, facecolor=BACK)
     plt.close(fig)
-    small = (
-        Image
-        .open(path)
-        .convert("RGB")
-        .quantize(256, Image.Quantize.MAXCOVERAGE, kmeans=3)
-    )  # 3 times smaller, same colors
+    small = Image.open(path).convert("RGB")
+    small = small.quantize(256, Image.Quantize.MAXCOVERAGE, kmeans=3)
     small.save(path, optimize=True)

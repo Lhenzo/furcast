@@ -1,9 +1,10 @@
-"""Multi-model weather draft. Standard library only, except for the charts.
+"""Weekly forecast drafted from many weather models. See docs/method.md.
 
-python forecast.py draft          fetch models, save data/raw/<date>.json, write draft.md
-python forecast.py draft charts   same, plus charts in data/charts (needs matplotlib)
-CITIES="Lyon, Nice" python forecast.py draft   only these cities, from config.toml or anywhere else
-python forecast.py final BODY.md DATE   save the edited issue text to data/final/<date>.json, draw one image per city
+python forecast.py draft                    fetch the models, write data/raw/<date>.json and draft.md
+python forecast.py draft charts             same, with charts in data/charts (needs matplotlib)
+CITIES="Lyon, Nice" python forecast.py draft   only these cities, from config.toml or looked up by name
+SAVED=true python forecast.py draft         reuse the last saved data
+python forecast.py final BODY.md DATE       read the corrected issue, write data/final/<date>.json and one image per city
 """
 
 import json
@@ -25,20 +26,13 @@ CONFIG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 MODELS = CONFIG["models"]
 SHOWN_DAYS = 7
 SHOWN_CHECKS = 3
-WET_MM = 1.0
-BLOCK_WET_MM = 0.3  # rain in 3 hours that counts as "raining" in the timing table
-PART_WET_MM = 0.5  # rain in 6 hours that counts as "raining" in the message
-MODERATE, HEAVY = (
-    1,
-    4,
-)  # mm in the wettest hour. Agencies disagree on the limits: tune them
-SAME_WAY = 0.7  # 1 is all models agreeing on wind direction, 0 is every direction
-PARTS = (
-    "early hours",
-    "morning",
-    "afternoon",
-    "evening",
-)  # 6 hours each, from midnight
+WET_MM = 1.0  # in a day: a wet day
+BLOCK_WET_MM = 0.3  # in 3 hours: wet in the rain chart
+PART_WET_MM = 0.5  # in 6 hours: this part of the day is named in the text
+MODERATE, HEAVY = 1, 4  # mm in the wettest hour
+RAIN_COLORS = {"light": "#84b9f3", "moderate": "#257de0", "heavy": "#0e3d7e"}
+SAME_WAY = 0.7  # agreement on wind direction, from 0 to 1, needed to draw an arrow
+PARTS = ("early hours", "morning", "afternoon", "evening")  # 6 hours each, from 0h
 VARS = {  # name: (Open-Meteo variable, table title)
     "rain": ("precipitation_sum", "Rain (mm)"),
     "gust": ("wind_gusts_10m_max", "Max gust (km/h)"),
@@ -65,14 +59,14 @@ def get_json(url, query):
                 f"{url}?{urllib.parse.urlencode(query)}", timeout=60
             ) as r:
                 return json.load(r)
-        except OSError:  # includes HTTP errors and timeouts
+        except OSError:
             if attempt == 2:
                 raise
             time.sleep(20)
 
 
 def search(name):
-    """Look up a city that is not in config.toml. Open-Meteo puts the best known match first."""
+    """City found by name, for those missing from config.toml."""
     found = get_json(
         "https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 1}
     ).get("results")
@@ -96,7 +90,7 @@ def search(name):
 
 
 def pick_cities(names):
-    """Cities for a comma-separated list. An empty list means all of config.toml."""
+    """Cities of a comma-separated list, or all of config.toml if it is empty."""
     known = {c["name"].casefold(): c for c in CONFIG["cities"]}
     names = [n.strip() for n in names.split(",") if n.strip()]
     picked = [known.get(n.casefold()) or search(n) for n in names]
@@ -124,7 +118,7 @@ def fetch(city):
         blocks = three_hours(hours)
         if any(b is not None for b in blocks):
             out["rain3h"][m["id"]] = blocks
-            # same shift as `three_hours`: item 0 is the rain from 00:00 to 01:00
+            # item 0 is the rain from 0h to 1h, see `three_hours`
             out["rain1h"][m["id"]] = [
                 None if v is None else max(0, v) for v in hours[1:]
             ]
@@ -133,7 +127,7 @@ def fetch(city):
         for m in MODELS:
             values = daily.get(f"{var}_{m['id']}")
             if values and any(v is not None for v in values):
-                if key == "rain":  # some models return -0.1
+                if key == "rain":  # can be -0.1
                     values = [None if v is None else max(0, v) for v in values]
                 out[key][m["id"]] = values
     if len(out["rain"]) < 5:
@@ -150,7 +144,7 @@ def fetch(city):
 
 
 def day_averages(hourly, variable, day):
-    """Average temperature or cloud cover in each of the PARTS of a day: weighted median of the models."""
+    """Average of a variable in each of the PARTS of a day."""
     found = []
     for m in MODELS:
         hours = (hourly.get(f"{variable}_{m['id']}") or [])[day * 24 : day * 24 + 24]
@@ -168,11 +162,9 @@ def day_averages(hourly, variable, day):
 
 
 def day_gusts(hourly, day):
-    """Strongest gust in each of the PARTS of a day: weighted median of the models."""
+    """Strongest gust in each of the PARTS of a day. Gusts are stamped at the end of the hour, like rain."""
     parts = []
-    for p in range(
-        day * 24 + 1, day * 24 + 25, 6
-    ):  # an hour of gusts is stamped at its end, like rain
+    for p in range(day * 24 + 1, day * 24 + 25, 6):
         found = []
         for m in MODELS:
             hours = [
@@ -187,7 +179,7 @@ def day_gusts(hourly, day):
 
 
 def day_directions(hourly, day):
-    """Where the strongest gust of each of the PARTS comes from, in degrees. None when the models disagree."""
+    """Where the strongest gust of each of the PARTS comes from, in degrees, or None when models disagree."""
     parts = []
     for p in range(day * 24 + 1, day * 24 + 25, 6):
         x = y = total = 0
@@ -199,7 +191,7 @@ def day_directions(hourly, day):
             ]
             if len(hours) >= 5:
                 angle, vote = math.radians(max(hours)[1]), m["weight"][band(day)]
-                # adding arrows, since the plain average of 350° and 10° would be 180°
+                # sum of arrows: the plain average of 350° and 10° would be 180°
                 x, y, total = (
                     x + vote * math.sin(angle),
                     y + vote * math.cos(angle),
@@ -211,7 +203,7 @@ def day_directions(hourly, day):
 
 
 def day_nights(hourly, day):
-    """Which of the PARTS of a day are mostly dark. The sun is the same for every model: the first one that knows is enough."""
+    """Which of the PARTS of a day are mostly dark, from the first model that says it."""
     for m in MODELS:
         light = (hourly.get(f"is_day_{m['id']}") or [])[day * 24 : day * 24 + 24]
         if len(light) == 24 and None not in light:
@@ -220,7 +212,7 @@ def day_nights(hourly, day):
 
 
 def three_hours(hours):
-    """Rain per 3 hours from midnight. Open-Meteo stamps an hour of rain at its end, hence the shift by one."""
+    """Rain per 3 hours from midnight. An hour of rain is stamped at its end, hence the shift by one."""
     blocks = []
     for i in range(1, len(hours) + 1, 3):
         known = [max(0, v) for v in hours[i : i + 3] if v is not None]
@@ -229,7 +221,7 @@ def three_hours(hours):
 
 
 def band(day):
-    """Which of the three weights of a model applies, for a day index (0 = today)."""
+    """Index of the model weight that applies to a day (0 = today)."""
     return 0 if day <= 1 else 1 if day <= 4 else 2
 
 
@@ -238,7 +230,7 @@ def level(peak):
 
 
 def votes(data, key, day):
-    """List of (value, weight, model) for one variable and day index (0 = today)."""
+    """[(value, weight, model)] for one variable and day (0 = today)."""
     found = []
     for m in MODELS:
         values = data[key].get(m["id"])
@@ -274,7 +266,7 @@ def night_votes(data, day):
 
 
 def midnight_rain(data, days):
-    """Nights where rain looks unsure on each day only because midnight cuts it in two: [(day, share of votes)]."""
+    """Nights where rain is likely, but looks unsure on each day because midnight cuts it in two."""
     out = []
     for d in days[:-1]:
         by_day = [wet_share(votes(data, "rain", n)) for n in (d, d + 1)]
@@ -284,21 +276,19 @@ def midnight_rain(data, days):
             and night >= max(by_day) + 0.1
             and any(0.3 <= s <= 0.7 for s in by_day)
         ):
-            out.append((d, night))
+            out.append(d)
     return out
 
 
 def rain_detail(data, day):
-    """What the models that see rain say about it: {"mm", "peak" (wettest hour), "when" (list of PARTS)}, or None."""
+    """Amount, wettest hour and PARTS of the rain, from the models that see some."""
     amounts, peaks, wet_parts, total = [], [], [0] * len(PARTS), 0
     for mm, weight, m in votes(data, "rain", day):
         if mm < WET_MM:
             continue
         amounts.append((mm, weight))
         hours = data["rain1h"].get(m["id"], [])[day * 24 : day * 24 + 24]
-        if (
-            sum(h is not None for h in hours) < 23
-        ):  # the very last hour of the forecast is never known
+        if sum(h is not None for h in hours) < 23:  # the last hour is never known
             continue
         hours = [h or 0 for h in hours]
         peaks.append((max(hours), weight))
@@ -319,13 +309,11 @@ def rain_detail(data, day):
 
 
 def rain_text(data, day, s):
-    """Rain in words: "dry", "light rain in the morning (2 mm)", "maybe heavy rain at some point (9 mm)"."""
+    """Rain in words, such as "maybe light rain in the morning (2 mm)"."""
     if s["wet"] < 0.3:
         return "dry"
     r = rain_detail(data, day)
-    if (
-        s["tmax"] <= 1
-    ):  # same guess as `icon`; mm per hour of water says little about snow
+    if s["tmax"] <= 1:  # same guess as `icon`
         kind = "snow"
     elif r["peak"] is None:
         kind = "rain"
@@ -368,7 +356,7 @@ def label(day):
 
 
 def title(first, last):
-    """`Wed 23 to Tue 29 December`, or `Mon 28 December to Sun 3 January`."""
+    """Such as `Mon 28 December to Sun 3 January`."""
     a, b = date.fromisoformat(first), date.fromisoformat(last)
     return f"{label(first)}{'' if a.month == b.month else f' {a:%B}'} to {label(last)} {b:%B}"
 
@@ -382,7 +370,7 @@ def message(data, days):
             f"{label(data['days'][d])}: {icon(s)} {round(s['tmin'])}/{round(s['tmax'])}°C, "
             f"{rain_text(data, d, s)}{gust}{' ❓' if s['unsure'] else ''}"
         )
-    for d, _ in midnight_rain(data, days):
+    for d in midnight_rain(data, days):
         lines += [
             "",
             f"🌙 Night of {label(data['days'][d])} to {label(data['days'][d + 1])}: rain likely, exact hours still unsure",
@@ -396,9 +384,9 @@ def message(data, days):
 
 
 def doubts(data, days):
-    """What to decide on each unsure day: {day: [(importance, sentence)]}."""
+    """Questions left open by the models: {day: [(importance, sentence)]}."""
     found = {d: [] for d in days}
-    nights = {d for d, _ in midnight_rain(data, days)}
+    nights = midnight_rain(data, days)
     for d in days:
         rain, s = votes(data, "rain", d), summary(data, d)
         fine = wet_share([v for v in rain if v[2]["fine"]])
@@ -426,7 +414,7 @@ def doubts(data, days):
             ("gust", 2, 20, "how windy?", " km/h"),
             ("tmax", 1, 4, "how warm?", "°C"),
         ):
-            # the middle 70% of votes, so that one model far from the others does not count
+            # middle 70% of votes: one model far from the others does not count
             low, high = (weighted_median(votes(data, key, d), p) for p in (0.15, 0.85))
             if low is None or high - low < wide or (key == "gust" and high < 50):
                 continue
@@ -438,7 +426,7 @@ def doubts(data, days):
 
 
 def checks(data, days):
-    """The SHOWN_CHECKS most important unsure days, one line each. The nearest wins a tie."""
+    """The most important unsure days, one line each."""
     found = doubts(data, days)
     ranked = sorted(found, key=lambda d: (-sum(n for n, _ in found[d]), d))
     lines = []
@@ -479,47 +467,6 @@ def table(data, key, days):
     return "\n".join(rows)
 
 
-def timing_table(data, days):
-    """When each model has rain, one row per model."""
-    rows = [
-        "**Rain timing** (local time, 3-hour steps)",
-        "",
-        "| Model | Rain periods |",
-        "|---|---|",
-    ]
-
-    def moment(block):
-        day, hour = divmod(block * 3, 24)
-        if day == len(data["days"]):
-            return "end"
-        return f"{label(data['days'][day])} {hour:02}:00"
-
-    for m in MODELS:
-        blocks = data["rain3h"].get(m["id"])
-        if not blocks or all(b is None for b in blocks[days[0] * 8 :]):
-            continue
-        periods, start = [], None
-        for i in range(days[0] * 8, len(blocks) + 1):
-            wet = (
-                i < len(blocks) and blocks[i] is not None and blocks[i] >= BLOCK_WET_MM
-            )
-            if wet and start is None:
-                start = i
-            elif not wet and start is not None:
-                peak = max(h or 0 for h in data["rain1h"][m["id"]][start * 3 : i * 3])
-                periods.append(
-                    f"{moment(start)} to {moment(i)} ({sum(blocks[start:i]):.1f} mm, max {peak:.1f} mm/h)"
-                )
-                start = None
-        reach = max(i for i, b in enumerate(blocks) if b is not None) + 1
-        if reach <= days[-1] * 8:  # say so, or a short model looks like a dry forecast
-            periods.append(
-                f"{'then ' if periods else 'dry, '}no data after {moment(reach)}"
-            )
-        rows.append(f"| {m['name']} | {'<br>'.join(periods) or 'dry'} |")
-    return "\n".join(rows)
-
-
 def chart_name(stamp, city, kind):
     return f"{stamp}-{city['name'].replace(' ', '-')}-{kind}.png"
 
@@ -549,10 +496,7 @@ def build_issue(forecasts, days, stamp=None):
                 ("spread", "every model, each day"),
             ):
                 parts.append(image(alt, stamp, city, kind))
-        tables = "\n\n".join([
-            *([] if stamp else [timing_table(data, days)]),
-            *(table(data, key, days) for key in VARS),
-        ])
+        tables = "\n\n".join(table(data, key, days) for key in VARS)
         parts.append(
             f"<details><summary>Exact numbers for {city['name']}</summary>\n\n"
             f"[Compare on meteoblue]({city['meteoblue']})\n\n{tables}\n\n</details>"
@@ -576,7 +520,7 @@ def build_issue(forecasts, days, stamp=None):
 
 def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
-    first = 0 if now.hour < 12 else 1  # after noon, today is mostly over
+    first = 0 if now.hour < 12 else 1  # today, or tomorrow after noon
     cities = pick_cities(os.environ.get("CITIES", ""))
     old = {}
     if os.environ.get("SAVED") == "true":
@@ -584,7 +528,7 @@ def draft(charts=False):
     if old:
         forecasts = [(city, old[city["name"]]) for city in cities]
         start = date.fromisoformat(forecasts[0][1]["days"][0])
-        # yesterday's data ends a day earlier: start today, even after noon, to keep 7 days
+        # yesterday's data ends a day earlier: start today to keep 7 days
         first = min(first + (now.date() - start).days, 1)
     else:
         forecasts = [(city, fetch(city)) for city in cities]
@@ -601,11 +545,12 @@ def draft(charts=False):
         try:
             from charts import draw
 
-            draw(forecasts, days, f"{now:%Y-%m-%d-%H%M}")
-            stamp = f"{now:%Y-%m-%d-%H%M}"  # time in the name, or a second run the same day shows the old image
-        except Exception as error:  # a draft without charts is still useful
+            name = f"{now:%Y-%m-%d-%H%M}"
+            draw(forecasts, days, name)
+            stamp = name
+        except Exception as error:  # the draft is still useful
             print(f"::warning::No charts: {error!r}")
-    # ponytail: one issue body holds 65,536 characters, about 7 cities; split per city after that
+    # ponytail: an issue holds 65,536 characters, about 7 cities. Beyond, open one per city
     body = build_issue(forecasts, days, stamp)
     if old:
         fetched = datetime.fromisoformat(forecasts[0][1]["fetched"])
@@ -614,13 +559,13 @@ def draft(charts=False):
 
 
 def falling(text):
-    """What falls from the sky according to a text, as a set of words. "No rain" does not count."""
+    """Set of words for what falls from the sky in a text, except after "no" or "without"."""
     text = re.sub(r"\b(no|without)( more)? \w+", "", text.lower())
     return set(re.findall(r"\b(rain|shower|snow|hail|thunder|sleet|drizzl)", text))
 
 
 def parse_rain(rest):
-    """Rain from the end of an edited line. Only parts between commas that mention something `falling` count."""
+    """Rain in the end of a line, read from the parts between commas that mention something `falling`."""
     text = " ".join(p for p in rest.lower().split(",") if falling(p))
     mm = re.search(r"(\d+(?:\.\d+)?) mm", text)
     level = re.search(r"light|moderate|heavy", text)
@@ -637,7 +582,7 @@ def parse_rain(rest):
 
 
 def parse_final(body, start):
-    """Read the edited text blocks. `start` is the issue date, used to turn `Mon 28` into a full date."""
+    """Text and numbers of each city in an issue. `start`, its date, turns `Mon 28` into a full date."""
     dates = {
         (start + timedelta(n)).day: (start + timedelta(n)).isoformat()
         for n in range(SHOWN_DAYS + 1)
@@ -689,12 +634,12 @@ def final(body_file, day):
                 ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"),
             )
             print(image("forecast", stamp, {"name": name}, "card") + "\n")
-        except Exception as error:  # the text is saved and can still be pasted
+        except Exception as error:  # the text is saved anyway
             print(f"No image: {error!r}\n")
 
 
 def saved(names, day):
-    """Model data saved that day, or else the day before. Empty if one of the cities is missing."""
+    """Model data of that day, or else of the day before, if it has all these cities."""
     for d in (day, day - timedelta(days=1)):
         path = ROOT / "data" / "raw" / f"{d}.json"
         if path.exists():
@@ -705,7 +650,7 @@ def saved(names, day):
 
 
 def save(kind, day, cities):
-    """Cities saved earlier that day and not in this run are kept."""
+    """Add cities to the file of a day."""
     path = ROOT / "data" / kind / f"{day}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     content = (
