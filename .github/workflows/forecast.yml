@@ -39,8 +39,8 @@ jobs:
         id: issue
         env:
           EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" = workflow_dispatch ] || [ "$(date +%u)" = 7 ]; then echo "open=charts" >> "$GITHUB_OUTPUT"; fi
+        run: | # 12 hours ago: GitHub can start Sunday's job after midnight
+          if [ "$EVENT" = workflow_dispatch ] || [ "$(date -d '12 hours ago' +%u)" = 7 ]; then echo "open=charts" >> "$GITHUB_OUTPUT"; fi
       - name: Install the chart library
         if: steps.issue.outputs.open
         continue-on-error: true # the issue still has its tables
