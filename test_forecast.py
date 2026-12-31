@@ -372,6 +372,8 @@ with tempfile.TemporaryDirectory() as folder:
 # Alert issue: opened once, commented only when something changes
 import alert
 
+os.environ["CITIES"] = ""
+
 
 def run_alert(folder, gusts, state, issue_body, day=3, hour="1200", cities=("Paris",)):
     """What alert.py does with these gusts on one day: (printed, issue, comment)."""
@@ -432,9 +434,32 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     # Closed by hand: silent until it gets worse
     assert run_alert(folder, 75, "CLOSED", body)[0] == ""
     assert "action=open" in run_alert(folder, 95, "CLOSED", body)[0]
-    # A city missing from the last run is unknown, not safe
+    # Each city keeps its own last run: a run for Nice alone changes nothing for Paris
     printed, body, news = run_alert(
         folder, 40, "OPEN", body, hour="2300", cities=("Nice",)
     )
-    assert "the last alert stands" in body and news == "", (body, news)
+    assert "action=update" in printed and "### Paris" in body and "Gusts **95" in body
+
+    # Typed by hand: the alert opens for that city, even after closing an earlier one
+    os.environ["CITIES"] = "Paris"
+    printed, body, news = run_alert(folder, 75, "CLOSED", body, hour="2310")
+    assert "action=open" in printed and "title=Alert: Paris" in printed, printed
+    assert run_alert(folder, 40, "CLOSED", "", hour="2320")[0] == ""
+    # A city outside config.toml joins the open alert, and later daily runs keep it
+    toulouse = {"name": "Toulouse", "tz": "Europe/Paris", "department": "75"}
+    toulouse["warnings"] = "https://example.com"
+    f.search = lambda name: toulouse
+    os.environ["CITIES"] = "toulouse"
+    args = {"hour": "2330", "cities": ("Toulouse",)}
+    printed, both, news = run_alert(folder, 95, "OPEN", body, **args)
+    assert "**Toulouse, " in news, news
+    assert "### Toulouse" in both and "🟠 orange" in both, both
+    os.environ["CITIES"] = ""
+    printed, body, news = run_alert(folder, 40, "OPEN", both, hour="2340")
+    assert "### Toulouse" in body and "Toulouse" not in news, news
+    # No data for a city of the alert since yesterday: unknown, not safe
+    for path in (f.ROOT / "data/raw").glob("*.json"):
+        path.unlink()
+    printed, body, news = run_alert(folder, 40, "OPEN", both, cities=("Nice",))
+    assert "### Toulouse\n\nNo new data" in body and "Toulouse" not in news, body
 print("ok")

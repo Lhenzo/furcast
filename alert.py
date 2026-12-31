@@ -1,6 +1,7 @@
 """Alert issue for dangerous days. Limits are in config.toml.
 
 python alert.py OLD.json    write alert.md, and news.md if something changed; print what to do with them
+CITIES="Lyon, Nice" python alert.py OLD.json    for these cities, and those already in the alert
 
 OLD.json: the last alert issue, from `gh issue list --label alert --state all --limit 1 --json number,state,body`.
 """
@@ -80,6 +81,8 @@ def vigilance():
 
 def official(city, day, warnings):
     """Sentence about the official warning of a city for a day."""
+    if "warnings" not in city:
+        return "Check the official warnings of the country."
     link = f"[official warnings]({city['warnings']})"
     if "department" not in city:
         return f"See the {link}."
@@ -155,11 +158,11 @@ def describe(city, data, d, found, warnings):
         f"### {title}\n\n" + "\n".join(lines),
         f"⚠️ *{title}*\n"
         + "\n".join(share)
-        + f"\nOfficial warnings: {city['warnings']}",
+        + (f"\nOfficial warnings: {city['warnings']}" if "warnings" in city else ""),
     )
 
 
-def changes(old, new, start):
+def changes(old, new):
     """Sentences for what is new, worse or better, and whether anything is worse."""
     lines, worse = [], False
     keys = {
@@ -168,7 +171,6 @@ def changes(old, new, start):
         for city, days in state.items()
         for day, hazards in days.items()
         for key in hazards
-        if day >= start
     }
     order = list(f.HAZARDS)
     for city, day, key in sorted(keys, key=lambda k: (k[1], k[0], order.index(k[2]))):
@@ -184,17 +186,38 @@ def changes(old, new, start):
     return lines, worse
 
 
+def place(name):
+    """City of config.toml, or found by name. The alert matters more than its links."""
+    try:
+        return {**f.pick_cities(name)[0], "name": name}
+    except (Exception, SystemExit) as error:
+        print(f"::warning::{name}: {error!r}", file=sys.stderr)
+        return {"name": name}
+
+
 def main(old_file):
     listed = json.loads(Path(old_file).read_text(encoding="utf-8"))
     issue = listed[0] if listed else {"state": "CLOSED", "body": ""}
     is_open = issue["state"] == "OPEN"
     found = re.search(STATE.format("(.*?)"), issue["body"])
-    old = json.loads(found[1]) if found else {}
-
     now = datetime.now(PARIS)
     start = now.date() + timedelta(now.hour >= 12)  # as in the draft
-    run, cities = f.saved([], now.date())
-    if not run:
+    old = {
+        city: ahead
+        for city, days in (json.loads(found[1]) if found else {}).items()
+        if (ahead := {d: x for d, x in days.items() if d >= str(start)})
+    }
+
+    asked = os.environ.get("CITIES", "").strip()
+    picked = {c["name"]: c for c in f.pick_cities(asked)}
+    cities = dict(picked)
+    for name in old:
+        if name not in cities:
+            cities[name] = place(name)
+    # each city from its own last run, which can cover other cities
+    last = {name: f.saved([name], now.date())[1].get(name) for name in cities}
+    dates = [datetime.fromisoformat(d["fetched"]) for d in last.values() if d]
+    if not dates:
         raise SystemExit("No data since yesterday.")
     new, parts = {}, []
     try:
@@ -202,29 +225,30 @@ def main(old_file):
     except Exception as error:  # the alert matters more
         print(f"::warning::No Vigilance: {error!r}", file=sys.stderr)
         warnings = None
-    for city in f.CONFIG["cities"]:
-        data = cities.get(city["name"])
+    for city in cities.values():
+        data = last[city["name"]]
         if not data:  # unknown is not safe: keep what was announced
-            kept = old.get(city["name"], {})
-            if kept := {d: x for d, x in kept.items() if d >= start.isoformat()}:
-                new[city["name"]] = kept
+            if city["name"] in old:
+                new[city["name"]] = old[city["name"]]
                 parts.append((
-                    f"### {city['name']}\n\nNo new data today: the last alert stands.",
+                    f"### {city['name']}\n\nNo new data since yesterday: the last alert stands.",
                     "",
                 ))
             continue
-        for d, hazards in f.dangers(data, f.shown_days(data, start)).items():
+        days = [d for d in f.shown_days(data, start) if data["days"][d] >= str(start)]
+        for d, hazards in f.dangers(data, days).items():
             new.setdefault(city["name"], {})[data["days"][d]] = {
                 k: x["level"] for k, x in hazards.items()
             }
             parts.append(describe(city, data, d, hazards, warnings))
-    lines, worse = changes(old, new, start.isoformat())
-    if not (worse or is_open):  # closed: only something worse opens a new one
+    lines, worse = changes(old, new)
+    # typed by hand: open it, even if an earlier one was closed
+    wanted = asked and any(name in new for name in picked)
+    if not (worse or is_open or wanted):  # closed: only something worse opens a new one
         return
     owner = "@" + os.environ.get("GITHUB_REPOSITORY_OWNER", "owner")
-    fetched = max(datetime.fromisoformat(c["fetched"]) for c in cities.values())
     body = [
-        f"{owner} The models see dangerous weather. From the data of **{fetched:%a %d %b at %H:%M}**, updated after each daily run."
+        f"{owner} The models see dangerous weather. From the data of **{max(dates):%a %d %b at %H:%M}**, updated after each run."
         if new
         else "Nothing dangerous ahead any more: this issue can be closed.",
         *(text for text, _ in parts),

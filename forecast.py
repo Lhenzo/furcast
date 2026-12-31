@@ -100,7 +100,14 @@ def search(name):
         " ", "-"
     )
     link = unicodedata.normalize("NFKD", link).encode("ascii", "ignore").decode()
+    french = {}
+    if place.get("country_code") == "FR":
+        french["warnings"] = "https://vigilance.meteofrance.fr/fr"
+        if code := (place.get("postcodes") or [""])[0]:
+            corsica = "2A" if code < "202" else "2B"
+            french["department"] = corsica if code[:2] == "20" else code[:2]
     return {
+        **french,
         "name": place["name"],
         "lat": place["latitude"],
         "lon": place["longitude"],

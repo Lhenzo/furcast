@@ -72,7 +72,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: 'bash save.sh "data: models"'
       - name: Open or update the alert issue
-        if: ${{ !cancelled() && !inputs.cities && !inputs.saved }} # only from fresh data of every city
+        if: ${{ !cancelled() }} # even when another city failed
+        env:
+          CITIES: ${{ inputs.cities }}
         run: |
           gh label create alert --color B60205 --description "Dangerous weather ahead" --force
           gh label create watch --color D93F0B --description "Check the weather live, every 10 minutes" --force
