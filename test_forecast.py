@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from datetime import date, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -276,6 +277,36 @@ if cards:
     assert cards.skies({"sky": "🌧️"}, None) == [2] * 4
     fog = {"sky": "☁️", "words": "fog in the morning, dry"}
     assert [cards.foggy(fog, p) for p in f.PARTS] == [False, True, False, False]
+
+
+# Too many requests: wait as told when it is short, give up at once when it is long
+def refuse(after, times):
+    """Open-Meteo that refuses the first calls: (result or error, seconds waited)."""
+    waited, calls = [], []
+
+    def urlopen(url, timeout):
+        calls.append(url)
+        if len(calls) > times:
+            return io.BytesIO(b'{"ok": 1}')
+        headers = Message()
+        headers["Retry-After"] = after
+        raise f.urllib.error.HTTPError(
+            url, 429, "Too Many Requests", headers, io.BytesIO(b"limit exceeded")
+        )
+
+    real, f.urllib.request.urlopen = f.urllib.request.urlopen, urlopen
+    sleep, f.time.sleep = f.time.sleep, waited.append
+    try:
+        return f.get_json("https://example.com", {}), waited
+    except RuntimeError as error:
+        return str(error), waited
+    finally:
+        f.urllib.request.urlopen, f.time.sleep = real, sleep
+
+
+assert refuse("45", 1) == ({"ok": 1}, [46])
+assert refuse("3500", 1) == ("HTTP 429, limit exceeded", [])
+assert refuse("5", 9) == ("HTTP 429, limit exceeded", [6, 6])
 
 # City list: any case or spacing, no doubles
 assert [c["name"] for c in f.pick_cities(" nice,PARIS , Nice,")] == ["Nice", "Paris"]

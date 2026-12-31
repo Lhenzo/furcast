@@ -88,6 +88,10 @@ Each day has four columns of 6 hours. The text gives the numbers, the models giv
 
 If one city cannot be fetched, the others are saved, the issue names the missing one, and GitHub reports the run as failed.
 
+## Too many requests
+
+Open-Meteo allows 10,000 calls a day, 5,000 an hour and 600 a minute for each internet address. Furcast needs 28 per city, so it stays far below. But GitHub's machines share their addresses with other people, who can use up the quota. A run that gets no data at all starts again by itself on another machine, up to three times in total. The first run stays marked as failed.
+
 ## Schedule
 
 The time is set in `.github/workflows/forecast.yml`, in UTC. GitHub can start scheduled jobs hours late: planned at 14:23, this one often runs around 20:00.

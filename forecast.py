@@ -15,6 +15,7 @@ import sys
 import time
 import tomllib
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
@@ -68,15 +69,23 @@ LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 
 def get_json(url, query):
     for attempt in range(3):
+        wait = 20
         try:
             with urllib.request.urlopen(
                 f"{url}?{urllib.parse.urlencode(query)}", timeout=60
             ) as r:
                 return json.load(r)
+        except urllib.error.HTTPError as error:
+            reason = error.read().decode(errors="replace")[:200]
+            after = error.headers.get("Retry-After", "")
+            wait = int(after) + 1 if after.isdigit() else wait
+            # an hour or a day: only another machine, with another address, can help
+            if attempt == 2 or wait > 90:
+                raise RuntimeError(f"HTTP {error.code}, {reason}") from error
         except OSError:
             if attempt == 2:
                 raise
-            time.sleep(20)
+        time.sleep(wait)
 
 
 def search(name):

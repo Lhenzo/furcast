@@ -11,12 +11,19 @@ on:
       saved:
         description: 'Use the last saved data (today or yesterday) instead of asking the models again'
         type: boolean
+      attempt:
+        description: 'Leave empty: filled when a failed run starts again'
+        type: string
+      daily:
+        description: 'Leave unticked: ticked when a failed daily run starts again'
+        type: boolean
   issues:
     types: [closed] # saves the corrected text and draws the images
 
 permissions:
   contents: write
   issues: write
+  actions: write # to start again on another machine
 
 concurrency:
   group: forecast
@@ -38,7 +45,7 @@ jobs:
       - name: Decide whether to open an issue
         id: issue
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.daily && 'schedule' || github.event_name }}
         run: | # 12 hours ago: GitHub can start Sunday's job after midnight
           if [ "$EVENT" = workflow_dispatch ] || [ "$(date -d '12 hours ago' +%u)" = 7 ]; then echo "open=charts" >> "$GITHUB_OUTPUT"; fi
       - name: Install the chart library
@@ -46,9 +53,21 @@ jobs:
         continue-on-error: true # the issue still has its tables
         run: python3 -m pip install --quiet --break-system-packages matplotlib==3.11.2
       - run: python3 forecast.py draft ${{ steps.issue.outputs.open }}
+        id: draft
         env:
           CITIES: ${{ inputs.cities }}
           SAVED: ${{ inputs.saved }}
+      - name: Try again on another machine
+        # Open-Meteo limits each address, and GitHub's machines share theirs with strangers
+        if: ${{ failure() && steps.draft.outcome == 'failure' && hashFiles('draft.md') == '' && inputs.attempt != '3' }}
+        env:
+          ATTEMPT: ${{ inputs.attempt || 1 }}
+          CITIES: ${{ inputs.cities }}
+          SAVED: ${{ inputs.saved || false }}
+          DAILY: ${{ github.event_name == 'schedule' || inputs.daily || false }}
+        run: |
+          gh workflow run forecast.yml -f attempt=$((ATTEMPT + 1)) -f cities="$CITIES" -f saved="$SAVED" -f daily="$DAILY"
+          echo "::notice::No data on this machine: started again on another one, attempt $((ATTEMPT + 1)) of 3."
       - name: Store model data and charts in the repository # before the issue, which shows them
         if: ${{ !cancelled() }}
         run: 'bash save.sh "data: models"'
