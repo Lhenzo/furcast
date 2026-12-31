@@ -18,13 +18,32 @@ Models average rain over their grid, and several give only 3 or 6-hour steps lat
 
 ## Look at these first
 
-At most three days per city, one line each, ranked by how much the answer changes the forecast:
+At most three days per city, one line each. Dangerous days come first (see [Alerts](#alerts)), then doubts ranked by how much the answer changes the forecast:
 
 - **Rain or dry?** 30 to 70% of votes see rain, or on the first two days the fine and coarse models disagree. More important from 5 mm.
 - **How windy?** The middle 70% of votes are at least 20 km/h apart and reach 50 km/h or more.
 - **How warm?** The middle 70% of votes are at least 4°C apart.
 
 Only the middle of the votes counts, because with 20 models there is nearly always one far from the others late in the week. The remaining unsure days are only named.
+
+## Alerts
+
+Each hazard has two limits in `config.toml`. A day raises an alert when the median of the models reaches the first limit, or when at least 30% of votes reach the second: a storm is worth announcing before most models agree on it. Level 2 means the median itself reaches the second limit. At least three models must cover the day.
+
+"Most dangerous from 10:00 to 20:00" goes from the first to the last hour when 30% of votes reach the first limit. It can hold a calmer moment, when models see several waves.
+
+The limits are starting guesses, the same for all cities. Dangerous days also come first in "Look at these first".
+
+Thunderstorms and hail are not in the alerts yet: many models never report them.
+
+## Live watch
+
+- **Gusts** are measured at the airports within about 40 km, every 30 minutes. The city center can differ. Airports leave the gust out when it is close to the mean wind, which is then used.
+- **Rain** comes from the European radar composite, every 5 minutes, 1 km cells. An echo counts as heavy from 45 dBZ, or 52 below 15°C, where melting snow makes plain rain look heavy. At least 10 cells are needed, because single ones are often false echoes. Both limits are starting guesses.
+- **Lightning** is seen from space, in 2 km pixels, about 15 minutes late. The position can be off by some 10 km at these latitudes, since the satellite sees the top of the cloud at an angle.
+- **Hail** is not measured by any open source in real time. "Possible" means a radar echo of 55 dBZ or more over at least 5 km². Only an airport report confirms it.
+
+It runs on demand and for a limited time, because GitHub Actions is not made for permanent monitoring. Keraunos and Blitzortung are linked and not read: their terms exclude it.
 
 ## Sources for model notes
 

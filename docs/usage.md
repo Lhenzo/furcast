@@ -14,6 +14,33 @@ In Actions, forecast, Run workflow:
 - **Cities**: names separated by commas, such as `Nice` or `Lyon, Paris`. Empty means every city of `config.toml`. Other cities are looked up by name, and the issue shows which place was found.
 - **Use the last saved data**: opens the issue from the latest daily run, today's or yesterday's, without asking the models again. The first line says when the data was saved. If a city is missing from it, the models are asked as usual.
 
+## Alerts
+
+After each daily run, an issue labelled `alert` opens when a dangerous day is ahead: wind, rain, heat, cold or snow. It gives the hours at risk, what the last final said, the official warning where it can be read (France), and a short text ready to share.
+
+- One alert issue at a time. It is rewritten after each run, so copy the text rather than editing it there.
+- A comment is added when a day appears, gets worse, or gets better.
+- Closing it silences it, until something gets worse.
+
+Limits are in `config.toml`, explained in [Method](method.md#alerts).
+
+## Following a storm live
+
+1. Add the label `watch` to the alert issue, a few hours before the danger. It works from the GitHub app. Without an alert: Actions, watch, Run workflow, with the cities and the number of hours.
+2. A comment appears within two minutes and is rewritten every 10 minutes, without a notification: measured gusts, heavy rain, lightning, hail, official warning, and the next 3 hours.
+3. A new comment with a mention comes only when something reaches a level for the first time, 🟠 then 🔴, or comes back after two calm hours.
+4. It ends by itself after 11 hours. Closing the issue or removing the label stops it at the next check, within 10 minutes.
+
+| Row | 🟠 | 🔴 |
+|---|---|---|
+| Measured gusts | first limit of `config.toml` | second limit |
+| Heavy rain | 10 km² of heavy echo within 30 km | within 10 km |
+| Lightning | within 50 km | within 20 km, or thunderstorm reported by an airport |
+| Hail | possible: very strong echo within 30 km | reported by an airport |
+| Official warning (France) | orange | red |
+
+"No data" means the source did not answer: it never means that all is calm. If the watch itself breaks, a comment says so.
+
 ## Editing the text
 
 Keep the shape of each line, with commas between the parts:
@@ -54,12 +81,12 @@ Each day has four columns of 6 hours. The text gives the numbers, the models giv
 
 | Path | Content | Written |
 |---|---|---|
-| `data/raw/<date>.json` | Forecast of every model | Every day |
+| `data/raw/<date>T<time>Z.json` | Forecast of every model and the draft made from it, one file per run, named in UTC. Before 30 December 2026: one file per day | Every day |
 | `data/charts/<date>-<time>-<city>-rain.png`, `-spread.png` | Charts of the issue | When an issue opens |
 | `data/charts/<date>-<time>-<city>-card.png` | Image to share | When the issue is closed |
-| `data/final/<date>.json` | Corrected text and its numbers | When the issue is closed |
+| `data/final/<date>.json` | Corrected text and its numbers, the draft it started from, and the run used | When the issue is closed |
 
-A second run on the same day replaces the data of the cities it covers and keeps the others.
+If one city cannot be fetched, the others are saved, the issue names the missing one, and GitHub reports the run as failed.
 
 ## Schedule
 

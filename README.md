@@ -15,6 +15,7 @@ Weather apps usually show one answer. Furcast compares what the models say, show
 2. **Every Sunday**, it opens an [issue](../../issues?q=label%3Aforecast) with a draft for each city, charts comparing the models, and the few days that need a decision.
 3. **The draft is corrected by hand**, directly in the issue.
 4. **Closing the issue** draws one image per city, ready to share.
+5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens on any day of the week. One label on it starts a live watch: gusts, radar, lightning and hail every 10 minutes.
 
 A draft line looks like this, and the image is drawn from it:
 
@@ -45,17 +46,21 @@ The draft is written to `draft.md` and the charts to `data/charts`. Without `cha
 | `forecast.py` | Fetches the models, writes the draft, reads the corrected text back |
 | `charts.py` | Charts comparing the models |
 | `cards.py` | Image for each city |
-| `config.toml` | Cities, models and their votes |
-| `test_forecast.py` | Checks, run before every forecast |
-| `.github/workflows/forecast.yml` | Schedule and automation |
+| `alert.py` | Writes the alert issue |
+| `watch.py` | Follows a storm live, on demand |
+| `config.toml` | Cities, models and their votes, limits of the alerts |
+| `test_forecast.py`, `test_watch.py` | Checks, run before every forecast and every watch |
+| `.github/workflows/forecast.yml`, `watch.yml` | Schedule and automation |
 
 ## Next steps
 
-- Warnings for extreme weather: wind, heat, heavy rain, snow, thunderstorms.
+- Thunderstorms, hail and fog in the draft and the alerts.
 - A scorecard comparing each model, and the reviewed forecast, with the weather that actually came.
 
 ## Credits
 
-Weather data by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0, free for non-commercial use. UK Met Office data is CC BY-SA 4.0.
+Weather data by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0, free for non-commercial use. UK Met Office data is CC BY-SA 4.0. French warnings by [Météo-France](https://vigilance.meteofrance.fr/fr), Licence Ouverte 2.0.
+
+Live watch: radar by EUMETNET OPERA, CC BY 4.0, processed. Lightning contains modified EUMETSAT Meteosat data. Airport reports from [aviationweather.gov](https://aviationweather.gov/).
 
 This is a personal project, not an official warning service.

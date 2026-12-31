@@ -189,10 +189,10 @@ def spread_chart(city, data, days, path):
     save(fig, path)
 
 
-def draw(forecasts, days, stamp):
+def draw(forecasts, stamp):
     """Draw both charts of every city."""
     folder = f.ROOT / "data" / "charts"
     folder.mkdir(parents=True, exist_ok=True)
-    for city, data in forecasts:
+    for city, data, days in forecasts:
         for kind, chart in (("rain", rain_chart), ("spread", spread_chart)):
             chart(city, data, days, folder / f.chart_name(stamp, city, kind))

@@ -1,10 +1,13 @@
-# Add a city: copy one block. meteoblue is only a link shown in the issue.
+# Add a city: copy one block. meteoblue and warnings are only links shown in the issues.
+# department: French cities only, to read the official warning.
 [[cities]]
 name = "Paris"
 lat = 48.8534
 lon = 2.3488
 tz = "Europe/Paris"
 meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/paris_france_2988507"
+warnings = "https://vigilance.meteofrance.fr/fr"
+department = "75"
 
 [[cities]]
 name = "Bruxelles"
@@ -12,6 +15,7 @@ lat = 50.8504
 lon = 4.3488
 tz = "Europe/Brussels"
 meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/brussels_belgium_2800866"
+warnings = "https://meteoalarm.org/en/live/region/BE"
 
 [[cities]]
 name = "London"
@@ -19,6 +23,7 @@ lat = 51.5085
 lon = -0.1257
 tz = "Europe/London"
 meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/london_united-kingdom_2643743"
+warnings = "https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings"
 
 [[cities]]
 name = "Nice"
@@ -26,6 +31,18 @@ lat = 43.7031
 lon = 7.2661
 tz = "Europe/Paris"
 meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/nice_france_2990440"
+warnings = "https://vigilance.meteofrance.fr/fr"
+department = "06"
+
+# An alert opens for a day when the median of the models reaches the first number,
+# or 30% of the votes reach the second. Starting guesses, to be tuned with real events.
+[alerts]
+gust = [70, 90]  # km/h
+rain = [30, 50]  # mm in a day
+hour = [10, 20]  # mm in the wettest hour
+tmax = [34, 38]  # °C
+tmin = [-5, -10]  # °C
+snow = [1, 5]  # cm in a day
 
 # weight = votes in the draft for [today and tomorrow, days 2 to 4, days 5 and later].
 # Weights are a starting guess: change them when the scorecard says so.

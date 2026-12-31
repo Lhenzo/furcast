@@ -1,6 +1,6 @@
 """Weekly forecast drafted from many weather models. See docs/method.md.
 
-python forecast.py draft                    fetch the models, write data/raw/<date>.json and draft.md
+python forecast.py draft                    fetch the models, write data/raw/<UTC time>.json and draft.md
 python forecast.py draft charts             same, with charts in data/charts (needs matplotlib)
 CITIES="Lyon, Nice" python forecast.py draft   only these cities, from config.toml or looked up by name
 SAVED=true python forecast.py draft         reuse the last saved data
@@ -17,7 +17,7 @@ import tomllib
 import unicodedata
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -40,6 +40,19 @@ VARS = {  # name: (Open-Meteo variable, table title)
     "tmin": ("temperature_2m_min", "Min temperature (°C)"),
     "cloud": ("cloud_cover_mean", "Cloud cover (%)"),
 }
+KEPT = {  # saved for alerts and the scorecard, not shown in the issue
+    "snow": "snowfall_sum",  # cm
+    "code": "weather_code",
+    "cape": "cape_max",
+}
+HAZARDS = {  # limits in config.toml. name: (level 1, level 2, wording, unit)
+    "gust": ("strong wind", "very strong wind", "Gusts", " km/h"),
+    "rain": ("heavy rain", "very heavy rain", "Rain in the day", " mm"),
+    "hour": ("downpour", "violent downpour", "Rain in the wettest hour", " mm"),
+    "tmax": ("heat", "extreme heat", "Warmest", "°C"),
+    "tmin": ("cold", "severe cold", "Coldest", "°C"),
+    "snow": ("snow", "heavy snow", "Snow", " cm"),
+}
 EDITING = """<details><summary>How to correct this draft</summary>
 
 1. Edit the text blocks: `...`, then Edit. Keep the shape of each line, with commas between the parts: `Mon 28: 🌦️ 4/9°C, light rain in the morning (2 mm), gusts 40 km/h`
@@ -49,6 +62,7 @@ EDITING = """<details><summary>How to correct this draft</summary>
 [Full guide](../blob/main/docs/usage.md)
 
 </details>"""
+RUN = "<!-- run: {} -->"  # in the issue: which file of data/raw it was made from
 LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 
 
@@ -106,13 +120,13 @@ def fetch(city):
             "longitude": city["lon"],
             "timezone": city["tz"],
             "forecast_days": SHOWN_DAYS + 1,
-            "daily": ",".join(v for v, _ in VARS.values()),
+            "daily": ",".join([v for v, _ in VARS.values()] + list(KEPT.values())),
             "hourly": "precipitation,temperature_2m,wind_gusts_10m,wind_direction_10m,cloud_cover,is_day",
             "models": ",".join(m["id"] for m in MODELS),
         },
     )
     daily, hourly = reply["daily"], reply["hourly"]
-    out = {"days": daily["time"], "rain3h": {}, "rain1h": {}}
+    out = {"days": daily["time"], "rain3h": {}, "rain1h": {}, "gust1h": {}}
     for m in MODELS:
         hours = hourly.get(f"precipitation_{m['id']}") or []
         blocks = three_hours(hours)
@@ -122,7 +136,12 @@ def fetch(city):
             out["rain1h"][m["id"]] = [
                 None if v is None else max(0, v) for v in hours[1:]
             ]
-    for key, (var, _) in VARS.items():
+        gusts = hourly.get(f"wind_gusts_10m_{m['id']}") or []
+        if any(v is not None for v in gusts):  # same hours as rain1h
+            out["gust1h"][m["id"]] = [
+                None if v is None else round(v) for v in gusts[1:]
+            ]
+    for key, var in {**{k: v for k, (v, _) in VARS.items()}, **KEPT}.items():
         out[key] = {}
         for m in MODELS:
             values = daily.get(f"{var}_{m['id']}")
@@ -383,11 +402,57 @@ def message(data, days):
     return "\n".join(lines)
 
 
+def dangers(data, days):
+    """Hazards that reach a limit of config.toml: {day: {hazard: {"level", "value", "low", "high", "most", "model"}}}."""
+    hours = {
+        m: [
+            max((h for h in hours[d * 24 : d * 24 + 24] if h is not None), default=None)
+            for d in range(len(data["days"]))
+        ]
+        for m, hours in data["rain1h"].items()
+    }
+    data = {"snow": {}, **data, "hour": hours}
+    out = {}
+    for d in days:
+        for key, limits in CONFIG["alerts"].items():
+            side = -1 if key == "tmin" else 1  # cold is dangerous downwards
+            found = votes(data, key, d)
+            if len(found) < 3:
+                continue
+            value = weighted_median(found)
+            extreme = sum(w for v, w, _ in found if v * side >= limits[1] * side)
+            share = extreme / sum(w for _, w, _ in found)
+            if value * side >= limits[1] * side:
+                level = 2
+            elif value * side >= limits[0] * side or share >= 0.3:
+                level = 1
+            else:
+                continue
+            most, _, model = max(found, key=lambda v: v[0] * side)
+            out.setdefault(d, {})[key] = {
+                "level": level,
+                "value": value,
+                "low": weighted_median(found, 0.15),
+                "high": weighted_median(found, 0.85),
+                "most": most,
+                "model": model["name"],
+            }
+    return out
+
+
 def doubts(data, days):
     """Questions left open by the models: {day: [(importance, sentence)]}."""
     found = {d: [] for d in days}
     nights = midnight_rain(data, days)
+    dangerous = dangers(data, days)
     for d in days:
+        for key, x in dangerous.get(d, {}).items():
+            _, _, words, unit = HAZARDS[key]
+            found[d].append((
+                10 * x["level"],  # before any doubt
+                f"⚠️ {HAZARDS[key][x['level'] - 1]}. {words} {x['value']:.0f}{unit}, "
+                f"most votes say {x['low']:.0f} to {x['high']:.0f}.",
+            ))
         rain, s = votes(data, "rain", d), summary(data, d)
         fine = wet_share([v for v in rain if v[2]["fine"]])
         coarse = wet_share([v for v in rain if not v[2]["fine"]])
@@ -417,6 +482,8 @@ def doubts(data, days):
             # middle 70% of votes: one model far from the others does not count
             low, high = (weighted_median(votes(data, key, d), p) for p in (0.15, 0.85))
             if low is None or high - low < wide or (key == "gust" and high < 50):
+                continue
+            if key in dangerous.get(d, {}):  # already said
                 continue
             found[d].append((
                 points,
@@ -475,15 +542,23 @@ def image(alt, stamp, city, kind):
     return f"![{city['name']}: {alt}](../blob/main/data/charts/{urllib.parse.quote(chart_name(stamp, city, kind))}?raw=true)"
 
 
-def build_issue(forecasts, days, stamp=None):
-    """`stamp`: start of the chart file names, or None for no charts."""
-    names = [city["name"] for city, _ in forecasts]
+def shown_days(data, start):
+    """Indexes of the days to show from `start`. Around midnight, a city in another time zone can be a day behind."""
+    first = (start - date.fromisoformat(data["days"][0])).days
+    # saved data ends a day earlier: start sooner to keep 7 days
+    first = min(max(first, 0), len(data["days"]) - SHOWN_DAYS)
+    return range(first, first + SHOWN_DAYS)
+
+
+def build_issue(forecasts, stamp=None):
+    """`forecasts`: [(city, data, days)]. `stamp`: start of the chart file names, or None for no charts."""
+    names = [city["name"] for city, *_ in forecasts]
     names = " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
     parts = [
         f"7-day forecast for **{names}**, drafted from {len(MODELS)} weather models. "
         "This draft is corrected by hand. Once the issue is closed, the final forecast is in the last comment, as one image per city."
     ]
-    for city, data in forecasts:
+    for city, data, days in forecasts:
         parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
         if "found" in city:
             parts.append(
@@ -520,42 +595,49 @@ def build_issue(forecasts, days, stamp=None):
 
 def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
-    first = 0 if now.hour < 12 else 1  # today, or tomorrow after noon
+    start = now.date() + timedelta(now.hour >= 12)  # today, or tomorrow after noon
     cities = pick_cities(os.environ.get("CITIES", ""))
-    old = {}
+    run, old, failed = None, {}, []
     if os.environ.get("SAVED") == "true":
-        old = saved([c["name"] for c in cities], now.date())
-    if old:
-        forecasts = [(city, old[city["name"]]) for city in cities]
-        start = date.fromisoformat(forecasts[0][1]["days"][0])
-        # yesterday's data ends a day earlier: start today to keep 7 days
-        first = min(first + (now.date() - start).days, 1)
-    else:
-        forecasts = [(city, fetch(city)) for city in cities]
-        save(
-            "raw",
-            now.date().isoformat(),
-            {
-                c["name"]: {"fetched": now.isoformat(timespec="minutes"), **d}
-                for c, d in forecasts
-            },
-        )
-    days, stamp = range(first, first + SHOWN_DAYS), None
+        run, old = saved([c["name"] for c in cities], now.date())
+    run = run or f"{now.astimezone(UTC):%Y-%m-%dT%H%MZ}"
+    forecasts = []
+    for city in cities:
+        try:
+            data = old.get(city["name"]) or {
+                "fetched": now.isoformat(timespec="minutes"),
+                **fetch(city),
+            }
+        except Exception as error:  # the other cities are still useful
+            print(f"::error::{city['name']}: {error!r}")
+            failed.append(city["name"])
+            continue
+        days = shown_days(data, start)
+        data["draft"] = message(data, days)  # to compare with the corrected text
+        forecasts.append((city, data, days))
+        save("raw", run, {city["name"]: data})
+    if not forecasts:
+        raise SystemExit("No city could be fetched.")
+    stamp = None
     if charts:
         try:
             from charts import draw
 
             name = f"{now:%Y-%m-%d-%H%M}"
-            draw(forecasts, days, name)
+            draw(forecasts, name)
             stamp = name
         except Exception as error:  # the draft is still useful
             print(f"::warning::No charts: {error!r}")
     # ponytail: an issue holds 65,536 characters, about 7 cities. Beyond, open one per city
-    body = build_issue(forecasts, days, stamp)
+    body = build_issue(forecasts, stamp) + "\n\n" + RUN.format(run)
     if old:
         fetched = datetime.fromisoformat(forecasts[0][1]["fetched"])
         body = f"Made from the data saved on **{fetched:%a %d %b at %H:%M}**.\n\n{body}"
+    if failed:
+        body = f"⚠️ No data for **{', '.join(failed)}** this time.\n\n{body}"
     (ROOT / "draft.md").write_text(body, encoding="utf-8")
+    if failed:
+        raise SystemExit(f"No data for {', '.join(failed)}")  # GitHub reports the run
 
 
 def falling(text):
@@ -606,11 +688,18 @@ def parse_final(body, start):
 
 
 def final(body_file, day):
-    cities = parse_final(
-        Path(body_file).read_text(encoding="utf-8"), date.fromisoformat(day)
-    )
+    body = Path(body_file).read_text(encoding="utf-8")
+    cities = parse_final(body, date.fromisoformat(day))
     if not cities:
         raise SystemExit("No forecast text block found: nothing saved.")
+    run = re.search(RUN.format(r"([\w-]+)"), body)
+    path = ROOT / "data" / "raw" / f"{run[1]}.json" if run else None
+    if path and path.exists():
+        run, used = run[1], json.loads(path.read_text(encoding="utf-8"))["cities"]
+    else:  # issue opened before runs were named
+        run, used = saved(list(cities), date.fromisoformat(day))
+    for name, c in cities.items():
+        c.update(run=run, draft=used.get(name, {}).get("draft"))
     save("final", day, cities)
     stamp = f"{datetime.now(ZoneInfo('Europe/Paris')):%Y-%m-%d-%H%M}"
     (ROOT / "data" / "charts").mkdir(parents=True, exist_ok=True)
@@ -621,7 +710,7 @@ def final(body_file, day):
         try:
             from cards import draw
 
-            data = saved([name], date.fromisoformat(day)).get(name, {})
+            data = used.get(name, {})
             numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
             models = {n: {} for n in numbers}
             for key in ("temp6h", "cloud6h", "gust6h", "wind6h", "night6h"):
@@ -639,19 +728,19 @@ def final(body_file, day):
 
 
 def saved(names, day):
-    """Model data of that day, or else of the day before, if it has all these cities."""
-    for d in (day, day - timedelta(days=1)):
-        path = ROOT / "data" / "raw" / f"{d}.json"
-        if path.exists():
+    """Name and cities of the last run of that day or the day before that has all these cities."""
+    for path in sorted((ROOT / "data" / "raw").glob("*.json"), reverse=True):
+        # until 29 December 2026, one file per day: `2026-12-29.json`
+        if day - timedelta(days=1) <= date.fromisoformat(path.stem[:10]) <= day:
             cities = json.loads(path.read_text(encoding="utf-8"))["cities"]
             if all(name in cities for name in names):
-                return cities
-    return {}
+                return path.stem, cities
+    return None, {}
 
 
-def save(kind, day, cities):
-    """Add cities to the file of a day."""
-    path = ROOT / "data" / kind / f"{day}.json"
+def save(kind, name, cities):
+    """Add cities to a file."""
+    path = ROOT / "data" / kind / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     content = (
         json.loads(path.read_text(encoding="utf-8"))

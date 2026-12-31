@@ -1,0 +1,70 @@
+name: watch
+
+# Checks a storm every 10 minutes, for a limited time, only when asked. See docs/usage.md
+on:
+  issues:
+    types: [labeled] # only people with triage access can add a label
+  workflow_dispatch:
+    inputs:
+      cities:
+        description: 'Only these cities, separated by commas (empty: those of the alert, or all of config.toml)'
+        type: string
+      hours:
+        description: 'For how many hours'
+        type: number
+        default: 11
+      issue:
+        description: 'Number of the issue to write in (empty: open a new one)'
+        type: string
+      end:
+        description: 'Leave empty: filled when a watch carries on in a new job'
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  actions: write # a job lasts 6 hours at most: it starts the next one
+
+concurrency:
+  # one watch at a time, the last one started wins. Other labels must not stop it
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.label.name == 'watch') && 'watch' || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  watch:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'watch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      ASKED: ${{ github.event.issue.number || inputs.issue }}
+      CITIES: ${{ inputs.cities }}
+      HOURS: ${{ inputs.hours || 11 }}
+      ASKED_END: ${{ inputs.end }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Install the image library
+        continue-on-error: true # everything but lightning works without it
+        run: python3 -m pip install --quiet --break-system-packages pillow==13.0.0
+      - run: python3 test_watch.py
+      - name: Find or open the issue
+        run: |
+          gh label create watch --color D93F0B --description "Check the weather live, every 10 minutes" --force
+          NUMBER="$ASKED"
+          if [ -z "$NUMBER" ]; then
+            URL=$(gh issue create --title "Live watch ${CITIES:+of $CITIES }$(TZ=Europe/Paris date '+%a %d %b')" --label watch --assignee "$GITHUB_REPOSITORY_OWNER" --body "Weather checked every 10 minutes, below.")
+            NUMBER="${URL##*/}"
+          fi
+          echo "NUMBER=$NUMBER" >> "$GITHUB_ENV"
+          echo "END=${ASKED_END:-$(date -d "+$HOURS hours" -Iseconds)}" >> "$GITHUB_ENV"
+      - run: python3 -u watch.py "$NUMBER" "$END" "$CITIES"
+      - name: Say that the watch stopped
+        if: failure()
+        run: |
+          NUMBER="${NUMBER:-$ASKED}"
+          [ -z "$NUMBER" ] || gh issue comment "$NUMBER" --body "@$GITHUB_REPOSITORY_OWNER ⚠️ The live watch stopped because of an error: **nobody is watching**. To restart it, remove the label \`watch\` and add it again. [Details]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
