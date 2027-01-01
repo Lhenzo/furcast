@@ -71,25 +71,14 @@ jobs:
       - name: Store model data and charts in the repository # before the issue, which shows them
         if: ${{ !cancelled() }}
         run: 'bash save.sh "data: models"'
-      - name: Open or update the alert issue
+      - name: Open or update the alert issues
         if: ${{ !cancelled() }} # even when another city failed
         env:
           CITIES: ${{ inputs.cities }}
         run: |
           gh label create alert --color B60205 --description "Dangerous weather ahead" --force
           gh label create watch --color D93F0B --description "Check the weather live, every 15 minutes" --force
-          gh issue list --label alert --state all --limit 1 --json number,state,body > old.json
-          python3 alert.py old.json > todo.txt
-          cat todo.txt
-          ACTION=$(sed -n 's/^action=//p' todo.txt)
-          NUMBER=$(sed -n 's/^number=//p' todo.txt)
-          TITLE=$(sed -n 's/^title=//p' todo.txt)
-          if [ "$ACTION" = open ]; then
-            gh issue create --title "$TITLE" --label alert --assignee "$GITHUB_REPOSITORY_OWNER" --body-file alert.md
-          elif [ "$ACTION" = update ]; then
-            gh issue edit "$NUMBER" --title "$TITLE" --body-file alert.md
-            if [ -f news.md ]; then gh issue comment "$NUMBER" --body-file news.md; fi
-          fi
+          python3 alert.py
       - name: Open draft issue
         if: ${{ !cancelled() && steps.issue.outputs.open && hashFiles('draft.md') != '' }}
         env:

@@ -1,6 +1,6 @@
 # Furcast
 
-A weekly weather forecast for Paris, Bruxelles, London and Nice, drafted from 20 weather models and reviewed by a human before it is shared.
+A weekly weather forecast for Paris, Bruxelles, London, Nice and Toulouse, drafted from 20 weather models and reviewed by a human before it is shared.
 
 <p>
   <img src="data/charts/2026-12-29-1552-London-card.png" width="300" alt="Forecast card for London: icon, temperature, rain and gusts for every 6 hours of 7 days">
@@ -15,7 +15,7 @@ Weather apps usually show one answer. Furcast compares what the models say, show
 2. **Every Sunday**, it opens an [issue](../../issues?q=label%3Aforecast) with a draft for each city, charts comparing the models, and the few days that need a decision.
 3. **The draft is corrected by hand**, directly in the issue.
 4. **Closing the issue** draws one image per city, ready to share.
-5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens on any day of the week. One label on it starts a live watch: nearby weather stations, radar, lightning, hail and snow every 15 minutes, with a message ready to share when it gets worse.
+5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens for the city on any day of the week. Paris gets all of them, the other cities only the big ones. One label on it starts a live watch: nearby weather stations, radar, lightning, hail and snow every 15 minutes, with a message ready to share when it gets worse.
 
 A draft line looks like this, and the image is drawn from it:
 
@@ -46,7 +46,7 @@ The draft is written to `draft.md` and the charts to `data/charts`. Without `cha
 | `forecast.py` | Fetches the models, writes the draft, reads the corrected text back |
 | `charts.py` | Charts comparing the models |
 | `cards.py` | Image for each city |
-| `alert.py` | Writes the alert issue |
+| `alert.py` | Writes the alert issues |
 | `watch.py` | Follows a storm live, on demand |
 | `config.toml` | Cities, models and their votes, limits of the alerts |
 | `test_forecast.py`, `test_watch.py` | Checks, run before every forecast and every watch |

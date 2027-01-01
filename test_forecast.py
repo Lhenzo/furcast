@@ -381,91 +381,165 @@ import alert
 os.environ["CITIES"] = ""
 
 
-def run_alert(folder, gusts, state, issue_body, day=3, hour="1200", cities=("Paris",)):
-    """What alert.py does with these gusts on one day: (printed, issue, comment)."""
+def run_alert(values, *issues, city="Paris", key="gust", day=3, hour="1200"):
+    """What alert.py does when all models say `values` on one day: [(action, title or number, text)]."""
     data = fake(lambda m: 0)
     data["days"] = [(TODAY + timedelta(n)).isoformat() for n in range(8)]
-    data["gust"] = {
-        m["id"]: [gusts if n == day else 30 for n in range(8)] for m in f.MODELS
-    }
+    values = values if isinstance(values, list) else [values] * len(f.MODELS)
+    calm = {"gust": 30, "rain": 0, "tmin": 5, "tmax": 15, "snow": 0}
+    for name, usual in calm.items():
+        data[name] = {
+            m["id"]: [v if name == key and n == day else usual for n in range(8)]
+            for m, v in zip(f.MODELS, values, strict=True)
+        }
     data["gust1h"] = {
-        m["id"]: [gusts if n == day * 24 + 10 else 20 for n in range(191)]
+        m["id"]: [
+            data["gust"][m["id"]][day] if n == day * 24 + 10 else 20 for n in range(191)
+        ]
         for m in f.MODELS
     }
     data["fetched"] = "2026-12-29T20:00+01:00"
-    f.save("raw", f"{TODAY}T{hour}Z", {c: data for c in cities})
-    old = [{"number": 7, "state": state, "body": issue_body}] if state else []
-    Path("old.json").write_text(json.dumps(old), encoding="utf-8")
-    for name in ("alert.md", "news.md"):
-        Path(name).unlink(missing_ok=True)
-    with contextlib.redirect_stdout(io.StringIO()) as printed:
-        alert.main("old.json")
-    texts = [
-        Path(n).read_text("utf-8") if Path(n).exists() else ""
-        for n in ("alert.md", "news.md")
-    ]
-    return printed.getvalue(), *texts
+    f.save("raw", f"{TODAY}T{hour}Z", {city: data})
+    done = []
+
+    def gh(*args, body=None):
+        if args[1] == "list":
+            keys = ("number", "state", "body")
+            return json.dumps([dict(zip(keys, i, strict=True)) for i in issues])
+        done.append((args[1], args[3] if args[1] == "create" else args[2], body))
+        return ""
+
+    alert.gh = gh
+    with contextlib.redirect_stdout(io.StringIO()):
+        alert.main()
+    return done
 
 
 with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     f.ROOT = Path(folder)
     third = (TODAY + timedelta(3)).isoformat()
     alert.vigilance = lambda: (
-        {"75": {third: (3, ["wind"])}},
+        {"75": {third: (3, {"wind": 3})}},
         datetime(2026, 12, 29, 16, tzinfo=alert.PARIS),
     )
     f.save("final", "2026-12-27", {"Paris": {"days": {third: {"gust": 49}}}})
-    printed, body, news = run_alert(folder, 60, None, "")
-    assert (printed, body) == ("", "")  # nothing dangerous, no issue
-    printed, body, news = run_alert(folder, 75, None, "")
-    assert "action=open" in printed and "title=Alert: Paris" in printed and not news
+    assert run_alert(60) == []  # nothing dangerous, no issue
+    [(action, title, body)] = run_alert(75)
+    assert action == "create" and title == f"Alert: Paris, {f.label(third)}", title
     for words in (
         "Gusts **75 km/h**",
+        f"🟠 **{alert.full(third)}**: gusts 75 km/h",
         "from 10:00 to 11:00",
         "said: gusts 49 km/h",
         "🟠 orange** for wind",
         "⚠️ *Paris",
     ):
         assert words in body, (words, body)
-    printed, same, news = run_alert(folder, 77, "OPEN", body)
-    assert "action=update" in printed and "number=7" in printed and not news
-    printed, worse, news = run_alert(folder, 95, "OPEN", body)
-    assert "very strong wind, worse" in news and news.startswith("@"), news
-    assert (
-        run_alert(folder, 75, "OPEN", worse)[2].count("strong wind, less severe") == 1
-    )
-    printed, over, news = run_alert(folder, 40, "OPEN", body)
-    assert "title=Alert: over" in printed and "strong wind, no longer expected" in news
-    assert run_alert(folder, 40, "OPEN", over)[2] == ""
-    # Closed by hand: silent until it gets worse
-    assert run_alert(folder, 75, "CLOSED", body)[0] == ""
-    assert "action=open" in run_alert(folder, 95, "CLOSED", body)[0]
-    # Each city keeps its own last run: a run for Nice alone changes nothing for Paris
-    printed, body, news = run_alert(
-        folder, 40, "OPEN", body, hour="2300", cities=("Nice",)
-    )
-    assert "action=update" in printed and "### Paris" in body and "Gusts **95" in body
+    assert body.index("meteoblue") < body.index("###")  # links first
+    [(action, number, same)] = run_alert(77, (7, "OPEN", body))
+    assert (action, number) == ("edit", "7")
+    [(_, _, worse), (action, number, news)] = run_alert(95, (7, "OPEN", body))
+    assert (action, number) == ("comment", "7") and news.startswith("@")
+    assert "very strong wind, worse" in news, news
+    news = run_alert(75, (7, "OPEN", worse))[1][2]
+    assert news.count("strong wind, less severe") == 1
+    [(_, _, over), (_, _, news)] = run_alert(40, (7, "OPEN", body))
+    assert "can be closed" in over and "strong wind, no longer expected" in news
+    assert len(run_alert(40, (7, "OPEN", over))) == 1
+    # Closed by hand: silent until it gets worse. The newest issue of a city is its own
+    assert run_alert(75, (7, "CLOSED", body)) == []
+    assert run_alert(95, (7, "CLOSED", body))[0][0] == "create"
+    assert run_alert(75, (9, "OPEN", body), (7, "CLOSED", over))[0][1] == "9"
+    # The issue of all cities, before January 2027: it stays with Paris, even once over
+    for before in (alert.STATE.format("{}"), "no state"):
+        assert run_alert(75, (22, "OPEN", before))[0][:2] == ("edit", "22")
 
-    # Typed by hand: the alert opens for that city, even after closing an earlier one
-    os.environ["CITIES"] = "Paris"
-    printed, body, news = run_alert(folder, 75, "CLOSED", body, hour="2310")
-    assert "action=open" in printed and "title=Alert: Paris" in printed, printed
-    assert run_alert(folder, 40, "CLOSED", "", hour="2320")[0] == ""
-    # A city outside config.toml joins the open alert, and later daily runs keep it
-    toulouse = {"name": "Toulouse", "tz": "Europe/Paris", "department": "75"}
-    toulouse["warnings"] = "https://example.com"
-    f.search = lambda name: toulouse
-    os.environ["CITIES"] = "toulouse"
-    args = {"hour": "2330", "cities": ("Toulouse",)}
-    printed, both, news = run_alert(folder, 95, "OPEN", body, **args)
-    assert "**Toulouse, " in news, news
-    assert "### Toulouse" in both and "🟠 orange" in both, both
+    # Other cities: big events only, when the median says so. Paris is calm in its last run
+    run_alert(40)
+    low, high = len(f.MODELS) * 2 // 3, len(f.MODELS) - len(f.MODELS) * 2 // 3
+    for key, values, opens in (
+        ("gust", 75, False),
+        ("gust", [60] * low + [95] * high, False),
+        ("gust", 92, True),
+        ("rain", 80, False),
+        ("snow", 2, False),
+        ("snow", 6, True),
+        ("tmax", 36, False),
+        ("tmax", 39, True),
+        ("tmin", -4, False),
+        ("tmin", -5, True),
+    ):
+        done = run_alert(values, city="Nice", key=key, hour="1300")
+        assert bool(done) == opens, (key, values, done)
+        if done:
+            assert done[0][1] == f"Alert: Nice, {f.label(third)}", done
+    for key, value in (("rain", 40), ("snow", 2), ("tmax", 35), ("tmin", -5)):
+        assert run_alert(value, key=key, hour="1310"), key  # all of them for Paris
+    run_alert(40, hour="1320")
+    # One issue per city, each on its own
+    [(action, title, nice)] = run_alert(92, city="Nice", hour="1400")
+    assert json.loads(alert.re.search(alert.STATE.format("(.*?)"), nice)[1]) == {
+        "Nice": {third: {"gust": 2}}
+    }
+    done = run_alert(95, (8, "OPEN", nice), (7, "OPEN", body), hour="1410")
+    assert [d[:2] for d in done] == [
+        ("edit", "7"),
+        ("comment", "7"),
+        ("edit", "8"),
+    ], done
+    # Once its issue is open, a city follows the rules of Paris
+    run_alert(40, hour="1420")
+    done = run_alert(75, (8, "OPEN", nice), city="Nice", hour="1430")
+    assert "less severe" in done[1][2], done
+    assert run_alert(75, (8, "CLOSED", nice), city="Nice", hour="1440") == []
+
+    # Typed by hand: same rules as Paris, even after closing an earlier issue
+    os.environ["CITIES"] = "Nice"
+    assert (
+        run_alert(75, (8, "CLOSED", nice), city="Nice", hour="1450")[0][0] == "create"
+    )
+    assert run_alert(40, city="Nice", hour="1500") == []
+    # A city outside config.toml: later daily runs keep its open alert
+    lyon = {"name": "Lyon", "tz": "Europe/Paris", "department": "75"}
+    lyon["warnings"] = "https://example.com"
+    f.search = lambda name: lyon
+    os.environ["CITIES"] = "lyon"
+    [(action, title, lyon_body)] = run_alert(75, city="Lyon", hour="1510")
+    assert title.startswith("Alert: Lyon") and "🟠 orange" in lyon_body, lyon_body
     os.environ["CITIES"] = ""
-    printed, body, news = run_alert(folder, 40, "OPEN", both, hour="2340")
-    assert "### Toulouse" in body and "Toulouse" not in news, news
-    # No data for a city of the alert since yesterday: unknown, not safe
+    done = run_alert(40, (9, "OPEN", lyon_body), hour="1520")
+    assert [d[:2] for d in done] == [("edit", "9")], done
+    # A failure for one city does not stop the others
+    good = alert.write_issue
+    alert.write_issue = lambda city, *a: (
+        1 / 0 if city["name"] == "Paris" else good(city, *a)
+    )
+    try:
+        run_alert(40, (9, "OPEN", lyon_body), hour="1530")
+        raise AssertionError("must fail")
+    except SystemExit as error:
+        assert "Paris" in str(error) and "Lyon" not in str(error)
+    alert.write_issue = good
+    # After noon, the danger of today stays until midnight, and nothing says that it is over
+    noon = datetime.combine(TODAY, datetime.min.time(), alert.PARIS) + timedelta(
+        hours=15
+    )
+    issue = {"number": 7, "state": "OPEN", "days": {str(TODAY): {"gust": 2}}}
+    run_alert(40, hour="1540")
+    paris = f.CONFIG["cities"][0]
+    data, sent = f.saved(["Paris"], TODAY)[1]["Paris"], []
+    alert.gh = lambda *args, body=None: sent.append((args[1], args[4:5], body)) or ""
+    with contextlib.redirect_stdout(io.StringIO()):
+        alert.write_issue(paris, data, issue, False, None, noon)
+        alert.write_issue(paris, data, issue, False, None, noon + timedelta(hours=10))
+        alert.write_issue(paris, data, {**issue, "state": "CLOSED"}, False, None, noon)
+    assert [s[0] for s in sent] == ["edit", "edit"], sent
+    assert "today: very strong wind, as announced" in sent[0][2], sent[0][2]
+    assert sent[0][1] == (f"Alert: Paris, {f.label(str(TODAY))}",), sent[0][1]
+    assert "can be closed" in sent[1][2] and sent[1][1] == ("Alert: Paris, over",)
+    # No data since yesterday: unknown, not safe
     for path in (f.ROOT / "data/raw").glob("*.json"):
         path.unlink()
-    printed, body, news = run_alert(folder, 40, "OPEN", both, cities=("Nice",))
-    assert "### Toulouse\n\nNo new data" in body and "Toulouse" not in news, body
+    [(_, _, text)] = run_alert(40, (9, "OPEN", lyon_body), city="Nice")
+    assert "No new data" in text and third in text, text
 print("ok")

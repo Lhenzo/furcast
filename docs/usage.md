@@ -16,12 +16,22 @@ In Actions, forecast, Run workflow:
 
 ## Alerts
 
-After each run, daily or started by hand, an issue labelled `alert` opens when a dangerous day is ahead for a city it covers: wind, rain, heat, cold or snow. It gives the hours at risk, what the last final said, the official warning where it can be read (France), and a short text ready to share.
+After each run, daily or started by hand, an issue labelled `alert` opens for each city with a dangerous day ahead. It starts with links to check at a glance and the numbers that matter, then gives the hours at risk, what the last final said, the official warning where it can be read (France), and a short text ready to share.
 
-- One alert issue at a time. It is rewritten after each run, so copy the text rather than editing it there.
+| | Paris (`focus = true`) | Other cities |
+|---|---|---|
+| Wind | from 70 km/h | from 90 km/h |
+| Snow | from 1 cm | from 5 cm |
+| Heat | from 34°C | from 38°C |
+| Cold | from -5°C | from -5°C |
+| Heavy rain | from 30 mm in a day or 10 mm in an hour | never |
+
+Other cities follow the rules of Paris when their name is typed in Run workflow, or while their alert is open. What opens no alert still comes first in the weekly issue.
+
+- One alert issue per city. It is rewritten after each run, so copy the text rather than editing it there.
 - A comment is added when a day appears, gets worse, or gets better.
 - Closing it silences it, until something gets worse, or until a run is started by hand with the name of a city still in danger.
-- A city outside `config.toml` joins the alert when its name is typed in Run workflow. Daily runs do not cover it: run it again to update it.
+- A city outside `config.toml` gets its alert when its name is typed in Run workflow. Daily runs do not cover it: run it again to update it.
 
 Limits are in `config.toml`, explained in [Method](method.md#alerts).
 

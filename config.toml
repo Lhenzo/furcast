@@ -1,5 +1,6 @@
 # Add a city: copy one block. meteoblue and warnings are only links shown in the issues.
 # department: French cities only, to read the official warning.
+# focus = true: an alert opens for every danger. Other cities: big events only, see docs/method.md
 [[cities]]
 name = "Paris"
 lat = 48.8534
@@ -8,6 +9,7 @@ tz = "Europe/Paris"
 meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/paris_france_2988507"
 warnings = "https://vigilance.meteofrance.fr/fr"
 department = "75"
+focus = true
 
 [[cities]]
 name = "Bruxelles"
@@ -34,8 +36,18 @@ meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/nice_franc
 warnings = "https://vigilance.meteofrance.fr/fr"
 department = "06"
 
-# An alert opens for a day when the median of the models reaches the first number,
+[[cities]]
+name = "Toulouse"
+lat = 43.60426
+lon = 1.44367
+tz = "Europe/Paris"
+meteoblue = "https://www.meteoblue.com/en/weather/forecast/multimodel/toulouse_france_2972315"
+warnings = "https://vigilance.meteofrance.fr/fr"
+department = "31"
+
+# A day is dangerous when the median of the models reaches the first number,
 # or 30% of the votes reach the second. Starting guesses, to be tuned with real events.
+# In cities without focus, only the second number opens an alert (the first for tmin), and never rain.
 [alerts]
 gust = [70, 90]  # km/h
 rain = [30, 50]  # mm in a day

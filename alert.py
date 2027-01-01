@@ -1,9 +1,7 @@
-"""Alert issue for dangerous days. Limits are in config.toml.
+"""One alert issue per city with dangerous days ahead. Limits are in config.toml.
 
-python alert.py OLD.json    write alert.md, and news.md if something changed; print what to do with them
-CITIES="Lyon, Nice" python alert.py OLD.json    for these cities, and those already in the alert
-
-OLD.json: the last alert issue, from `gh issue list --label alert --state all --limit 1 --json number,state,body`.
+python alert.py                        open, update or comment the issues, from the last saved data
+CITIES="Lyon, Nice" python alert.py    for these cities, and those with an open alert
 """
 
 import json
@@ -16,13 +14,13 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import forecast as f
 
 PARIS = ZoneInfo("Europe/Paris")
-STATE = "<!-- state: {} -->"  # in the issue: what was already announced
+STATE = "<!-- state: {} -->"  # in the issue: {city: {day: {hazard: level}}}, already announced
+SIGNS = {1: "🟠", 2: "🔴"}
 COLORS = {1: "🟢 green", 2: "🟡 yellow", 3: "🟠 orange", 4: "🔴 red"}
 PHENOMENA = {
     "1": "wind",
@@ -212,97 +210,135 @@ def place(name):
         return {"name": name}
 
 
-def main(old_file):
-    listed = json.loads(Path(old_file).read_text(encoding="utf-8"))
-    issue = listed[0] if listed else {"state": "CLOSED", "body": ""}
-    is_open = issue["state"] == "OPEN"
-    found = re.search(STATE.format("(.*?)"), issue["body"])
-    now = datetime.now(PARIS)
-    start = now.date() + timedelta(now.hour >= 12)  # as in the draft
-    old = {
-        city: ahead
-        for city, days in (json.loads(found[1]) if found else {}).items()
-        if (ahead := {d: x for d, x in days.items() if d >= str(start)})
+def big(hazards):
+    """Dangers worth an alert in a city that is not the focus: never rain, and only when the median says so."""
+    cold = f.CONFIG["alerts"]["tmin"][0]
+    return {
+        k: x
+        for k, x in hazards.items()
+        if k not in {"rain", "hour"}
+        and (x["level"] == 2 or (k == "tmin" and x["value"] <= cold))
     }
 
-    asked = os.environ.get("CITIES", "").strip()
-    picked = {c["name"]: c for c in f.pick_cities(asked)}
-    cities = dict(picked)
-    for name in old:
-        if name not in cities:
-            cities[name] = place(name)
-    # each city from its own last run, which can cover other cities
-    last = {name: f.saved([name], now.date())[1].get(name) for name in cities}
-    dates = [datetime.fromisoformat(d["fetched"]) for d in last.values() if d]
-    if not dates:
-        raise SystemExit("No data since yesterday.")
-    new, parts = {}, []
-    try:
-        warnings = vigilance()
-    except Exception as error:  # the alert matters more
-        print(f"::warning::No Vigilance: {error!r}", file=sys.stderr)
-        warnings = None
-    for city in cities.values():
-        data = last[city["name"]]
-        if not data:  # unknown is not safe: keep what was announced
-            if city["name"] in old:
-                new[city["name"]] = old[city["name"]]
-                parts.append((
-                    f"### {city['name']}\n\nNo new data since yesterday: the last alert stands.",
-                    "",
-                ))
-            continue
+
+def last_issues():
+    """{city: its last alert issue, with "days", what it announced}."""
+    fields = ("--json", "number,state,body")
+    every = ("--label", "alert", "--state", "all", "--limit", "200")
+    found = {}
+    for issue in json.loads(gh("issue", "list", *every, *fields) or "[]"):
+        state = re.search(STATE.format("(.*?)"), issue["body"])
+        state = json.loads(state[1]) if state else {}
+        # until January 2027, one issue for all cities, without a name once over
+        city = next(iter(state), f.CONFIG["cities"][0]["name"])
+        found.setdefault(city, {**issue, "days": state.get(city, {})})
+    return found
+
+
+def write_issue(city, data, issue, wanted, warnings, now):
+    """Open, rewrite or comment the alert of one city. `wanted`: typed by hand."""
+    owner, name = os.environ.get("GITHUB_REPOSITORY_OWNER", "owner"), city["name"]
+    is_open = issue["state"] == "OPEN"
+    start = now.date() + timedelta(now.hour >= 12)  # as in the draft
+    old = {d: x for d, x in issue["days"].items() if d >= str(start)}
+    new, parts, seen = {}, [], []
+    today = str(now.date())
+    if is_open and today < str(start) and today in issue["days"]:  # not over yet
+        new[today] = old[today] = issue["days"][today]
+        names = [f.HAZARDS[k][level - 1] for k, level in new[today].items()]
+        sign = SIGNS[max(new[today].values())]
+        seen.append(
+            f"{sign} **{full(today)}**, today: {' and '.join(names)}, as announced"
+        )
+    if data:
         days = [d for d in f.shown_days(data, start) if data["days"][d] >= str(start)]
         for d, hazards in f.dangers(data, days).items():
-            new.setdefault(city["name"], {})[data["days"][d]] = {
-                k: x["level"] for k, x in hazards.items()
-            }
+            if not (city.get("focus") or wanted or is_open):
+                hazards = big(hazards)
+            if not hazards:
+                continue
+            day = data["days"][d]
+            new[day] = {k: x["level"] for k, x in hazards.items()}
             parts.append(describe(city, data, d, hazards, warnings))
-    lines, worse = changes(old, new)
-    # typed by hand: open it, even if an earlier one was closed
-    wanted = asked and any(name in new for name in picked)
-    if not (worse or is_open or wanted):  # closed: only something worse opens a new one
+            numbers = [
+                f"{f.HAZARDS[k][2].lower()} {x['value']:.0f}{f.HAZARDS[k][3]}"
+                for k, x in hazards.items()
+            ]
+            sign = SIGNS[max(x["level"] for x in hazards.values())]
+            seen.append(f"{sign} **{full(day)}**: {', '.join(numbers)}")
+    elif old:  # unknown is not safe: keep what was announced
+        new = old
+        seen += ["❔ No new data since yesterday: the last alert stands."]
+    lines, worse = changes({name: old}, {name: new})
+    # closed: only something worse opens a new one, or its name typed by hand
+    if not (worse or is_open or (wanted and new)):
         return
-    owner = "@" + os.environ.get("GITHUB_REPOSITORY_OWNER", "owner")
     body = [
-        f"{owner} The models see dangerous weather. From the data of **{max(dates):%a %d %b at %H:%M}**, updated after each run."
+        f"@{owner} The models see dangerous weather."
         if new
         else "Nothing dangerous ahead any more: this issue can be closed.",
+        f.links(city),
+        *["  \n".join(seen)] * bool(seen),
         *(text for text, _ in parts),
     ]
-    if share := [text for _, text in parts if text]:
-        body.append(
-            "## Ready to share\n\n" + "\n\n".join(f"```text\n{t}\n```" for t in share)
-        )
+    if parts:
+        share = "\n\n".join(f"```text\n{text}\n```" for _, text in parts)
+        body.append(f"## Ready to share\n\n{share}")
+    made = ""
+    if data:
+        when = datetime.fromisoformat(data["fetched"])
+        made = f" From the data of {when:%a %d %b at %H:%M}, updated after each run."
     body.append(
         "Drafted from weather models, not an official warning: official services decide on safety. "
         "Weather data by [Open-Meteo.com](https://open-meteo.com/), warnings by Météo-France. "
-        "A comment is added when a day appears, gets worse or gets better."
+        f"A comment is added when a day appears, gets worse or gets better.{made}"
     )
     if new:
         body.append(
             "**To follow it live**, add the label `watch` to this issue a few hours before: gusts, rain, lightning, hail, snow and temperature "
             "are then checked every 15 minutes for 11 hours, with a comment only when it gets worse. Closing the issue stops it."
         )
-    body.append(STATE.format(json.dumps(new)))
-    Path("alert.md").write_text("\n\n".join(body), encoding="utf-8")
-    if is_open and lines:
-        Path("news.md").write_text(
-            f"{owner} The alert changed:\n\n" + "\n".join(lines), encoding="utf-8"
-        )
-    days = sorted({day for days in new.values() for day in days})
-    where = ", ".join(new)
-    when = (
-        f.label(days[0]) + (f" to {f.label(days[-1])}" if days[1:] else "")
-        if days
-        else ""
-    )
-    print(f"action={'update' if is_open else 'open'}")
-    print(f"number={issue.get('number', '')}")
-    print(f"title={f'Alert: {where}, {when}' if new else 'Alert: over'}")
+    body = "\n\n".join([*body, STATE.format(json.dumps({name: new}))])
+    days = [f.label(day) for day in (min(new), max(new))] if new else ["over"]
+    title = f"Alert: {name}, {' to '.join(dict.fromkeys(days))}"
+    if not is_open:
+        options = ("--label", "alert", "--assignee", owner, "--body-file", "BODY")
+        gh("issue", "create", "--title", title, *options, body=body)
+    else:
+        number = str(issue["number"])
+        gh("issue", "edit", number, "--title", title, "--body-file", "BODY", body=body)
+        if lines:
+            news = f"@{owner} The alert changed:\n\n" + "\n".join(lines)
+            gh("issue", "comment", number, "--body-file", "BODY", body=news)
+    print(f"{title}: {'updated' if is_open else 'opened'}")
+
+
+def main():
+    now = datetime.now(PARIS)
+    asked = os.environ.get("CITIES", "").strip()
+    cities = {c["name"]: c for c in f.pick_cities(asked)}
+    typed, issues = set(cities) if asked else set(), last_issues()
+    for name, issue in issues.items():
+        if issue["state"] == "OPEN" and name not in cities:
+            cities[name] = place(name)
+    try:
+        warnings = vigilance()
+    except Exception as error:  # the alert matters more
+        print(f"::warning::No Vigilance: {error!r}")
+        warnings = None
+    failed = []
+    for name, city in cities.items():
+        # each city from its own last run, which can cover other cities
+        data = f.saved([name], now.date())[1].get(name)
+        issue = issues.get(name, {"state": "CLOSED", "days": {}})
+        try:
+            write_issue(city, data, issue, name in typed, warnings, now)
+        except Exception as error:  # the other cities still get their alert
+            print(f"::error::{name}: {error!r}")
+            failed.append(name)
+    if failed:
+        raise SystemExit(f"No alert could be written for {', '.join(failed)}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit(__doc__)
-    main(sys.argv[1])
+    main()
