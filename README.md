@@ -11,11 +11,11 @@ Weather apps usually show one answer. Furcast compares what the models say, show
 
 ## How it works
 
-1. **Every day**, a GitHub Action saves the forecasts of 20 models from [Open-Meteo](https://open-meteo.com/).
+1. **Every day**, a GitHub Action saves the forecasts of 20 models from [Open-Meteo](https://open-meteo.com/). It can also be started by hand, for any city.
 2. **Every Sunday**, it opens an [issue](../../issues?q=label%3Aforecast) with a draft for each city, charts comparing the models, and the few days that need a decision.
 3. **The draft is corrected by hand**, directly in the issue.
 4. **Closing the issue** draws one image per city, ready to share.
-5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens for the city on any day of the week. Paris gets all of them, the other cities only the big ones and the orange and red warnings by Météo-France. One label on it starts a live watch: nearby weather stations, radar, lightning, hail and snow every 15 minutes, with a message ready to share when it gets worse.
+5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens for the city on any day of the week. Paris gets all of them. The other cities only get the big ones, and the French ones also the orange and red warnings by Météo-France. One label on it starts a live watch: nearby weather stations, radar, lightning, hail and snow every 15 minutes, with a message ready to share when it gets worse.
 
 A draft line looks like this, and the image is drawn from it:
 
@@ -32,7 +32,7 @@ Fri 1: 🌧️ 1/4°C, moderate rain in the morning and afternoon (11 mm), gusts
 
 Fork the repository, enable workflows in the Actions tab, and list the cities in `config.toml`. No API key is needed. The signature on the card is at the end of `cards.py`.
 
-To try it locally, with Python 3.11 or later:
+To try it locally, with Python 3.11 or later (the alerts and the live watch also need the GitHub command line, `gh`):
 
 ```bash
 pip install matplotlib

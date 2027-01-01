@@ -133,17 +133,20 @@ def named(key, level):
     return f"{'red' if level == 2 else 'orange'} warning for {key}"
 
 
+def measured(key, value):
+    """Such as "gusts 88 km/h"."""
+    _, _, words, unit = f.HAZARDS[key]
+    return f"{words.lower()} {value:.0f}{unit}"
+
+
 def danger_hours(data, hourly, hazard, day):
     """Such as "from 9:00 to 13:00": hours when 30% of votes reach the limit, or "" if they never do together."""
     limit, hours = f.CONFIG["alerts"][hazard][0], []
     for h in range(24):
         found = []
         for _, weight, m in f.votes(data, "gust" if hazard == "gust" else "rain", day):
-            values = data.get(hourly, {}).get(m["id"], [])[
-                day * 24 + h : day * 24 + h + 1
-            ]
-            if values and values[0] is not None:
-                found.append((values[0], weight))
+            values = data[hourly].get(m["id"], [])[day * 24 + h :][:1]
+            found += [(v, weight) for v in values if v is not None]
         reached = sum(w for v, w in found if v >= limit)
         if reached and reached >= 0.3 * sum(w for _, w in found):
             hours.append(h)
@@ -170,11 +173,8 @@ def describe(city, data, day, found, orange, warnings):
     names = " and ".join(names or [named(k, level) for k, level in orange.items()])
     lines, share = [], []
     if not found and d is not None:  # to compare with the warning
-        said = []
-        for key in ("gust", "rain"):
-            if votes := f.votes(data, key, d):
-                _, _, words, unit = f.HAZARDS[key]
-                said.append(f"{words.lower()} {f.weighted_median(votes):.0f}{unit}")
+        said = {key: f.votes(data, key, d) for key in ("gust", "rain")}
+        said = [measured(k, f.weighted_median(v)) for k, v in said.items() if v]
         lines += [f"- The models say: {', '.join(said)}."] if said else []
     for key, x in found.items():
         _, _, words, unit = f.HAZARDS[key]
@@ -188,11 +188,7 @@ def describe(city, data, day, found, orange, warnings):
             f"{words} around {x['value']:.0f}{unit}{more}{f', most dangerous {when}' if when else ''}."
         )
     made, said = last_final(city["name"], day)
-    said = [
-        f"{f.HAZARDS[k][2].lower()} {said[k]:.0f}{f.HAZARDS[k][3]}"
-        for k in found
-        if said.get(k) is not None
-    ]
+    said = [measured(k, said[k]) for k in found if said.get(k) is not None]
     if said:
         lines.append(f"- The last final ({full(made)}) said: {', '.join(said)}.")
     lines.append(f"- {official(city, day, warnings)}")
@@ -212,27 +208,21 @@ def describe(city, data, day, found, orange, warnings):
     )
 
 
-def changes(old, new):
+def changes(city, old, new):
     """Sentences for what is new, worse or better, and whether anything is worse."""
     lines, worse = [], False
-    keys = {
-        (city, day, key)
-        for state in (old, new)
-        for city, days in state.items()
-        for day, hazards in days.items()
-        for key in hazards
-    }
     order = [*f.HAZARDS, *PHENOMENA.values(), "other"]
-    for city, day, key in sorted(keys, key=lambda k: (k[1], k[0], order.index(k[2]))):
-        was = old.get(city, {}).get(day, {}).get(key, 0)
-        now = new.get(city, {}).get(day, {}).get(key, 0)
-        if now == was:
-            continue
-        worse |= now > was
-        change = "new" if not was else "worse" if now > was else "less severe"
-        change = change if now else "no longer expected"
-        name = named(key, now or was)
-        lines.append(f"- **{city}, {full(day)}**: {name}, {change}")
+    for day in sorted({*old, *new}):
+        before, after = old.get(day, {}), new.get(day, {})
+        for key in sorted({*before, *after}, key=order.index):
+            was, now = before.get(key, 0), after.get(key, 0)
+            if now == was:
+                continue
+            worse |= now > was
+            change = "new" if not was else "worse" if now > was else "less severe"
+            change = change if now else "no longer expected"
+            name = named(key, now or was)
+            lines.append(f"- **{city}, {full(day)}**: {name}, {change}")
     return lines, worse
 
 
@@ -262,11 +252,9 @@ def last_issues():
     every = ("--label", "alert", "--state", "all", "--limit", "200")
     found = {}
     for issue in json.loads(gh("issue", "list", *every, *fields) or "[]"):
-        state = re.search(STATE.format("(.*?)"), issue["body"])
-        state = json.loads(state[1]) if state else {}
-        # until January 2027, one issue for all cities, without a name once over
-        city = next(iter(state), f.CONFIG["cities"][0]["name"])
-        found.setdefault(city, {**issue, "days": state.get(city, {})})
+        if state := re.search(STATE.format("(.*?)"), issue["body"]):
+            for city, days in json.loads(state[1]).items():
+                found.setdefault(city, {**issue, "days": days})
     return found
 
 
@@ -302,10 +290,7 @@ def write_issue(city, data, issue, wanted, warnings, now):
         if not levels:
             continue
         new[day] = levels
-        words = [
-            f"{f.HAZARDS[k][2].lower()} {x['value']:.0f}{f.HAZARDS[k][3]}"
-            for k, x in found.items()
-        ]
+        words = [measured(k, x["value"]) for k, x in found.items()]
         if kept:
             names = " and ".join(named(k, level) for k, level in kept.items())
             words.append(f"{names}, as announced")
@@ -316,7 +301,7 @@ def write_issue(city, data, issue, wanted, warnings, now):
             parts.append(describe(city, data, day, found, orange, warnings))
     if not data and new:
         seen.append("❔ No new data since yesterday: what the models said stands.")
-    lines, worse = changes({name: old}, {name: new})
+    lines, worse = changes(name, old, new)
     # closed: only something worse opens a new one, or its name typed by hand
     if not (worse or is_open or (wanted and new)):
         return

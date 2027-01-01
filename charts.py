@@ -78,7 +78,7 @@ def rain_chart(city, data, days, path):
                     color=f.RAIN_COLORS[f.level(peak)],
                 )
         if total:
-            top.bar(x + 0.5, 100 * yes / total, width=0.84, color="#666666")
+            top.bar(x + 0.5, 100 * yes / total, width=0.84, color=SOFT)
     for a in (top, ax):
         clean(a)
         for d in range(days[0], days[-1] + 2):
@@ -128,27 +128,16 @@ def spread_chart(city, data, days, path):
             ax.axvline(d + 0.5, color="#b0b0b0", lw=1)
             middle = f.weighted_median(f.votes(data, key, d))
             dots = []
-            for m in f.MODELS:
-                values = data[key].get(m["id"])
-                if not values or values[d] is None:
-                    continue
+            for v, weight, m in f.votes(data, key, d):
                 n = next(
                     i
                     for i, (_, start, _) in enumerate(FAMILIES)
                     if m["id"].startswith(start)
                 )
-                weight, x, v = m["weight"][f.band(d)], d - 0.35 + 0.14 * n, values[d]
-                if weight:
-                    ax.scatter(
-                        x,
-                        v,
-                        s=30 + 40 * weight,
-                        color=FAMILIES[n][2],
-                        edgecolor="white",
-                        lw=1,
-                        zorder=3,
-                    )
-                    dots.append((abs(v - middle), v, x, m["name"]))
+                x = d - 0.35 + 0.14 * n
+                style = {"color": FAMILIES[n][2], "edgecolor": "white", "lw": 1}
+                ax.scatter(x, v, s=30 + 40 * weight, zorder=3, **style)
+                dots.append((abs(v - middle), v, x, m["name"]))
             if middle is None:
                 continue
             ax.hlines(middle, d - 0.45, d + 0.45, color=INK, lw=2, zorder=2)

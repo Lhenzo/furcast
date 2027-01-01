@@ -93,6 +93,11 @@ def tint(t):
     return [1 - 0.55 * (1 - c) for c in HEAT((t - COLD) / (HOT - COLD))[:3]]
 
 
+def tone(speed):
+    """Color of a gust."""
+    return STRONG if speed >= WINDY else DIM
+
+
 def day_curve(day, parts):
     """Temperature of each part of the day, stretched to the lowest and highest of the text."""
     if day["tmin"] == day["tmax"]:
@@ -288,6 +293,10 @@ def draw(city, text, models, path):
             FancyBboxPatch((x, y), width, height, boxstyle=style, color=color, lw=0)
         )
 
+    def gust(x, y, speed):
+        weight = "bold" if speed >= WINDY else "normal"
+        write(x, y, f"{speed} km/h", 16, tone(speed), "center", weight)
+
     write(60, 76, city, 36, weight="bold")
     write(60, 142, title, 25, DIM)
     for n, name in enumerate(("0h", "6h", "12h", "18h", "24h")):
@@ -309,39 +318,31 @@ def draw(city, text, models, path):
         curve = day_curve(d, found.get("temp6h"))
         sky = skies(d, found.get("cloud6h"))
         nights = found.get("night6h") or [True, False, False, True]
+        blow = d["gust"] is not None and day_gusts(d, found.get("gust6h"))
+        angles = found.get("wind6h") or [None] * 4
         over = found.get("over", 0)
-        for n, part in enumerate(f.PARTS):
-            if n < over:
-                continue
+        for n, part in list(enumerate(f.PARTS))[over:]:
             x = LEFT + COLUMN * n
             icon(ax, x + COLUMN / 2, y + 44, d, part, sky[n], nights[n])
             if curve:
                 box(x + 5, y + 82, COLUMN - 10, 44, 10, tint(curve[n]))
                 write(x + COLUMN / 2, y + 105, f"{curve[n]}°", 21, INK, "center")
             strip(ax, x + 10, x + COLUMN - 10, y + 148, d, part)
-        if not curve:  # no data from the models
+            if blow:
+                gust(x + COLUMN / 2 + 14, y + 184, blow[n])
+            if blow and angles[n] is not None:
+                arrow(ax, x + COLUMN / 2 - 62, y + 184, angles[n], tone(blow[n]))
+        # without data from the models, one value for the day
+        x, width = LEFT + COLUMN * over, COLUMN * (4 - over)
+        if not curve:
             middle, span = (d["tmin"] + d["tmax"]) / 2, f"{d['tmin']}° to {d['tmax']}°"
-            x, width = LEFT + COLUMN * over, COLUMN * (4 - over)
             box(x + 5, y + 82, width - 10, 44, 10, tint(middle))
             write(x + width / 2, y + 105, span, 21, INK, "center")
+        if not blow and d["gust"] is not None:
+            gust(x + width / 2, y + 184, d["gust"])
         signs = [*thermometer(LEFT - 28, y + 105), *drops(LEFT - 28, y + 148)]
         if d["gust"] is not None:
             signs += wind(LEFT - 28, y + 184)
-            blow = day_gusts(d, found.get("gust6h")) or [d["gust"]]
-            angles = found.get("wind6h") if len(blow) == 4 else None
-            for n, g in enumerate(blow):
-                x = LEFT + COLUMN * (n + 0.5)
-                if len(blow) == 1:
-                    x = LEFT + COLUMN * (4 + over) / 2
-                elif n < over or g is None:
-                    continue
-                color = STRONG if g >= WINDY else DIM
-                if angles:
-                    if angles[n] is not None:
-                        arrow(ax, x - 62, y + 184, angles[n], color)
-                    x += 14
-                weight = "bold" if g >= WINDY else "normal"
-                write(x, y + 184, f"{g} km/h", 16, color, "center", weight)
         ax.add_collection(LineCollection(signs, colors=DIM, lw=1.7, capstyle="round"))
     for n, note in enumerate(notes):
         write(60, TOP + ROW * len(days) + 28 + 44 * n, note, 18)

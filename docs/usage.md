@@ -13,7 +13,7 @@ In Actions, forecast, Run workflow:
 
 - **Cities**: names separated by commas, such as `Nice` or `Lyon, Paris`. Empty means every city of `config.toml`. Other cities are looked up by name, and the issue shows which place was found.
 - **Days shown**: before 18:00, the rest of today, from the hour of the run to midnight, then the next 6 days. From 18:00 on, the next 7 days. The hour is the one of the city. The issue of Sunday, opened by the daily run, always shows 7 whole days from Monday.
-- **Use the last saved data**: opens the issue from the latest daily run, today's or yesterday's, without asking the models again. The first line says when the data was saved. If a city is missing from it, the models are asked as usual.
+- **Use the last saved data**: opens the issue from the last run, of today or yesterday, without asking the models again. The first line says when the data was saved. If a city is missing from it, the models are asked as usual.
 
 ## Alerts
 
@@ -77,18 +77,20 @@ Mon 28: 🌦️ 4/9°C, light rain in the morning (2 mm), gusts 40 km/h
 | Doubt | maybe |
 | Nothing | dry |
 
+When the first day is not whole, a line such as `Fri 1: from 11:00.` says so. The hidden comments at the end of the issue tell which data it was made from: leave them there.
+
 Anything else is shown as written, on the day or on a separate line. Text on a day gets smaller as it grows, and is cut with "…" after about 160 characters. The draft never predicts hail, thunder or fog, so these are always added by hand.
 
 ## Reading the charts
 
-- **Rain timing**: one row per model, one column per 3 hours, darker blue for harder rain, grey without data. The bars on top show the share of votes that see rain at that moment.
+- **Rain timing**: one row per model, one column per 3 hours, darker blue for harder rain, grey without data or when the hours are over. The bars on top show the share of votes that see rain at that moment.
 - **Every model, each day**: one dot per model, colored by weather service, bigger with more votes. The black line is the draft. A model far from it is named.
 
 Exact numbers are folded below the charts.
 
 ## Reading the card
 
-Each day has four columns of 6 hours. The text gives the numbers, the models give their shape over the day.
+Each day has four columns of 6 hours. The text gives the numbers, the models give their shape over the day. Columns already over when the forecast was made stay blank.
 
 - **Icon**: what falls comes from the text. A single drop or flake means "maybe" or "at some point". The emoji ⛈️ and ❄️ add thunder and snow to the wet hours, 🌫️ adds fog to the dry ones, and a wet emoji without any word about rain counts as "at some point". Sun and clouds come from the models, unless the emoji of the day is sunnier or greyer than all four columns. A moon replaces the sun when most of the 6 hours are dark.
 - **Temperature**: average of the 6 hours, stretched to the coldest and warmest values of the text.
@@ -99,7 +101,7 @@ Each day has four columns of 6 hours. The text gives the numbers, the models giv
 
 | Path | Content | Written |
 |---|---|---|
-| `data/raw/<date>T<time>Z.json` | Forecast of every model and the draft made from it, one file per run, named in UTC. Before 30 December 2026: one file per day | Every day |
+| `data/raw/<date>T<time>Z.json` | Forecast of every model and the draft made from it, one file per run, named in UTC. Before 30 December 2026: one file per day | At each run, daily or by hand |
 | `data/charts/<date>-<time>-<city>-rain.png`, `-spread.png` | Charts of the issue | When an issue opens |
 | `data/charts/<date>-<time>-<city>-card.png` | Image to share | When the issue is closed |
 | `data/final/<date>.json` | Corrected text and its numbers, the draft it started from, and the run used | When the issue is closed |

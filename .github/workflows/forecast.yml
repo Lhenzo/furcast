@@ -37,6 +37,10 @@ jobs:
     if: github.event_name != 'issues'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CITIES: ${{ inputs.cities }}
+      SAVED: ${{ inputs.saved || false }}
+      DAILY: ${{ github.event_name == 'schedule' || inputs.daily || false }} # whole days, an issue only on Sunday
     steps:
       - uses: actions/checkout@v5
         with:
@@ -44,28 +48,19 @@ jobs:
       - run: python3 test_forecast.py
       - name: Decide whether to open an issue
         id: issue
-        env:
-          EVENT: ${{ inputs.daily && 'schedule' || github.event_name }}
         run: | # 12 hours ago: GitHub can start Sunday's job after midnight
-          if [ "$EVENT" = workflow_dispatch ] || [ "$(date -d '12 hours ago' +%u)" = 7 ]; then echo "open=charts" >> "$GITHUB_OUTPUT"; fi
+          if [ "$DAILY" = false ] || [ "$(date -d '12 hours ago' +%u)" = 7 ]; then echo "open=charts" >> "$GITHUB_OUTPUT"; fi
       - name: Install the chart library
         if: steps.issue.outputs.open
         continue-on-error: true # the issue still has its tables
         run: python3 -m pip install --quiet --break-system-packages matplotlib==3.11.2
       - run: python3 forecast.py draft ${{ steps.issue.outputs.open }}
         id: draft
-        env:
-          CITIES: ${{ inputs.cities }}
-          SAVED: ${{ inputs.saved }}
-          DAILY: ${{ github.event_name == 'schedule' || inputs.daily || false }} # whole days only
       - name: Try again on another machine
         # Open-Meteo limits each address, and GitHub's machines share theirs with strangers
         if: ${{ failure() && steps.draft.outcome == 'failure' && hashFiles('draft.md') == '' && inputs.attempt != '3' }}
         env:
           ATTEMPT: ${{ inputs.attempt || 1 }}
-          CITIES: ${{ inputs.cities }}
-          SAVED: ${{ inputs.saved || false }}
-          DAILY: ${{ github.event_name == 'schedule' || inputs.daily || false }}
         run: |
           gh workflow run forecast.yml -f attempt=$((ATTEMPT + 1)) -f cities="$CITIES" -f saved="$SAVED" -f daily="$DAILY"
           echo "::notice::No data on this machine: started again on another one, attempt $((ATTEMPT + 1)) of 3."
@@ -74,16 +69,12 @@ jobs:
         run: 'bash save.sh "data: models"'
       - name: Open or update the alert issues
         if: ${{ !cancelled() }} # even when another city failed
-        env:
-          CITIES: ${{ inputs.cities }}
         run: |
           gh label create alert --color B60205 --description "Dangerous weather ahead" --force
           gh label create watch --color D93F0B --description "Check the weather live, every 15 minutes" --force
           python3 alert.py
       - name: Open draft issue
         if: ${{ !cancelled() && steps.issue.outputs.open && hashFiles('draft.md') != '' }}
-        env:
-          CITIES: ${{ inputs.cities }}
         run: |
           gh label create forecast --force
           gh issue create --title "Forecast $(TZ=Europe/Paris date +%F)${CITIES:+ ($CITIES)}" --label forecast --assignee "$GITHUB_REPOSITORY_OWNER" --body-file draft.md

@@ -28,13 +28,9 @@ EVERY = 15  # minutes
 JOB_HOURS = 5.5  # GitHub stops a job after 6 hours: the next one takes over
 CALM_HOURS = 2  # without danger, before the same danger is announced again
 CLOSE = 25  # km from the center: a report counts by itself. Further out, something must confirm it
-SAME = (
-    3  # km: two reports closer than this are one place, and cannot confirm each other
-)
-FRESH = {
-    True: 100,
-    False: 70,
-}  # minutes: stations publish every hour, airports every 30 minutes
+SAME = 3  # km: closer, two reports are one place, and cannot confirm each other
+# minutes: stations publish every hour, airports every 30 minutes
+FRESH = {True: 100, False: 70}
 TREND = 10  # km/h in an hour: below, the wind is steady
 NEAR, OVER = 30, 10  # km from the center: radar
 FLASH_NEAR, FLASH_OVER = 50, 20  # km from the center: lightning
@@ -187,24 +183,30 @@ def stations(city, now):
 
 def recent(reports, now):
     """Last reports of each place, over 45 minutes, each with its gust an hour before."""
-    fresh, last = [], {}
+    fresh = []
     for r in reports:
-        key = r["place"], r["station"]
-        last[key] = max(last.get(key, r["time"]), r["time"])
-    for r in reports:
-        oldest = last[r["place"], r["station"]] - timedelta(minutes=45)
-        oldest = max(oldest, now - timedelta(minutes=FRESH[r["station"]]))
-        if r["time"] < oldest:
+        place = [
+            p
+            for p in reports
+            if (p["place"], p["station"]) == (r["place"], r["station"])
+        ]
+        last = max(p["time"] for p in place)
+        oldest = now - timedelta(minutes=FRESH[r["station"]])
+        if r["time"] < max(oldest, last - timedelta(minutes=45)):
             continue
         before = [
             p["gust"]
-            for p in reports
-            if (p["place"], p["station"]) == (r["place"], r["station"])
-            and p["gust"] is not None
+            for p in place
+            if p["gust"] is not None
             and 45 <= (r["time"] - p["time"]).total_seconds() / 60 <= 75
         ]
         fresh.append({**r, "before": max(before, default=None)})
     return fresh
+
+
+def result(level, value, text, **more):
+    """What a row shows. `level`: 1 orange, 2 red. `value`: to keep the worst. `say`: words to share."""
+    return {"level": level, "value": value, "text": text, **more}
 
 
 def nearest(reports, what):
@@ -275,7 +277,7 @@ def wind(city, reports, backed=False):
     if peak:
         say += f", peak {top['gust']} at {top['place']}"
     level = sum(top["gust"] >= limit for limit in limits)
-    return {"level": level, "value": top["gust"], "text": text, "say": say}
+    return result(level, top["gust"], text, say=say)
 
 
 def reported(reports, code, backed=False):
@@ -294,18 +296,17 @@ def snow(reports, backed=False):
     for words, (code, most) in SNOW.items():
         level, where = reported(reports, code, backed)
         if level:
-            say = f"{words} reported at {where}"
+            say = text = f"{words} reported at {where}"
             if air:
                 say += f", {air['temp']:.0f}°C at {air['place']}"
             level = min(level, most)
-            text = f"{words} reported at {where}"
-            return {"level": level, "value": level, "text": text, "say": say}
+            return result(level, level, text, say=say)
         lone = lone or (
             where and f"one-off, {words} reported at {where}, not confirmed"
         )
     if not any(r["now"] for r in reports) and not (air and air["temp"] > 5):
         raise RuntimeError("no airport report")
-    return {"level": 0, "value": 0, "text": lone or "none", "quiet": not lone}
+    return result(0, 0, lone or "none", quiet=not lone)
 
 
 def temperature(city, reports):
@@ -314,13 +315,13 @@ def temperature(city, reports):
         raise RuntimeError("no temperature measured")
     hot = sum(r["temp"] >= limit for limit in f.CONFIG["alerts"]["tmax"])
     cold = sum(r["temp"] <= limit for limit in f.CONFIG["alerts"]["tmin"])
-    return {
-        "level": hot or cold,
-        "value": abs(r["temp"] - 15),  # the worst is the furthest from mild
-        "text": f"{r['temp']:.0f}°C at {at(r, city)}",
-        "say": f"{'very hot' if hot else 'very cold'}, {r['temp']:.0f}°C at {r['place']} at {clock(r['time'], city)}",
-        "quiet": not (hot or cold),
-    }
+    return result(
+        hot or cold,
+        abs(r["temp"] - 15),  # the worst is the furthest from mild
+        f"{r['temp']:.0f}°C at {at(r, city)}",
+        say=f"{'very hot' if hot else 'very cold'}, {r['temp']:.0f}°C at {r['place']} at {clock(r['time'], city)}",
+        quiet=not (hot or cold),
+    )
 
 
 # Radar
@@ -445,14 +446,14 @@ def rain(city, cells, reports):
         level = max(level, soaked)
         if soaked:
             say.append(f"{wet['mm']:.0f} mm of rain in an hour at {wet['place']}")
-    return {
-        "level": level,
-        "value": near + 10000 * (level == 2),
-        "text": text,
-        "say": ", ".join(say),
-        "raining": sum(v >= RAIN_DBZ and km <= OVER / 2 for km, _, v in cells or [])
-        >= HEAVY_CELLS,
-    }
+    here = sum(v >= RAIN_DBZ and km <= OVER / 2 for km, _, v in cells or [])
+    return result(
+        level,
+        near + 10000 * (level == 2),
+        text,
+        say=", ".join(say),
+        raining=here >= HEAVY_CELLS,
+    )
 
 
 def hail(cells, reports, backed=False):
@@ -460,20 +461,16 @@ def hail(cells, reports, backed=False):
     level, where = reported(reports, HAIL, backed)
     if level:
         text = f"reported at {where}"
-        return {"level": level, "value": 9999, "text": text, "say": f"hail {text}"}
+        return result(level, 9999, text, say=f"hail {text}")
     if cells is None:
         raise RuntimeError("no radar")
     strong = sorted(c for c in cells if c[2] >= HAIL_DBZ)
     if len(strong) >= HAIL_CELLS:
         text = f"possible {strong[0][0]:.0f} km to the {strong[0][1]}"
-        return {
-            "level": 1,
-            "value": len(strong),
-            "text": f"{text} (very strong radar echo)",
-            "say": f"hail {text}",
-        }
+        more = f"{text} (very strong radar echo)"
+        return result(1, len(strong), more, say=f"hail {text}")
     lone = f", one-off reported at {where}, not confirmed" if where else ""
-    return {"level": 0, "value": 0, "text": f"no sign{lone}"}
+    return result(0, 0, f"no sign{lone}")
 
 
 # Lightning
@@ -496,7 +493,7 @@ def flashes(city, moment):
     """[(km, direction)] of the lightning seen from space in the 10 minutes before."""
     from PIL import Image
 
-    size = 2 * FLASH_NEAR // 2  # pixels of 2 km, as the satellite sees
+    size = FLASH_NEAR  # pixels of 2 km, as the satellite sees
     dlat = FLASH_NEAR / 111.2
     dlon = dlat / math.cos(math.radians(city["lat"]))
     lat, lon, found = city["lat"], city["lon"], []
@@ -534,15 +531,14 @@ def lightning(found, reports, backed=False):
         km, side = found[0]
         text = f"about {km:.0f} km to the {side}" if km > 5 else "over the city"
         level = 2 if km <= FLASH_OVER else 1
-        say = f"thunderstorm {text}"
-        return {"level": level, "value": 1000 - km, "text": text, "say": say}
+        return result(level, 1000 - km, text, say=f"thunderstorm {text}")
     if level:
         text = f"thunderstorm reported at {where}"
-        return {"level": level, "value": 9999, "text": text, "say": text}
+        return result(level, 9999, text, say=text)
     if found is None:
         raise RuntimeError("no lightning data")
     lone = f", one-off thunder reported at {where}, not confirmed" if where else ""
-    return {"level": 0, "value": 0, "text": f"none within {FLASH_NEAR} km{lone}"}
+    return result(0, 0, f"none within {FLASH_NEAR} km{lone}")
 
 
 # Next hour and official warnings
@@ -580,10 +576,7 @@ def soon(city, now):
     else:
         text += "no rain"
     text += f", about {snow:.0f} cm on the ground" if snow >= 0.5 else ""
-    return {
-        **{"level": 0, "value": gust, "text": text},
-        **{"gust": gust, "wait": wait, "kind": kind},
-    }
+    return result(0, gust, text, gust=gust, wait=wait, kind=kind)
 
 
 def warning(city, warnings, now):
@@ -600,12 +593,12 @@ def warning(city, warnings, now):
     level = max(0, color - 2)
     text = name + (f" for {what}" if what else "")
     text += ", apart from avalanches in the mountains" if snowy else ""
-    return {
-        "level": level,
-        "value": color,
-        "text": f"{'' if level else sign + ' '}{text}, published {clock(when, city)}",
-        "say": f"{sign} Météo-France: {name} warning{f' for {what}' if what else ''}.",
-    }
+    return result(
+        level,
+        color,
+        f"{'' if level else sign + ' '}{text}, published {clock(when, city)}",
+        say=f"{sign} Météo-France: {name} warning{f' for {what}' if what else ''}.",
+    )
 
 
 # One check
@@ -818,6 +811,12 @@ def cities_of(names, body=""):
     return f.pick_cities(names) if names else f.CONFIG["cities"][:1]
 
 
+def launch(**inputs):
+    """Start a watch in a new job."""
+    fields = [x for k, v in inputs.items() for x in ("-f", f"{k}={v}")]
+    gh("workflow", "run", "watch.yml", *fields)
+
+
 def start(names, hours):
     """Open one issue per city, and start a watch for each."""
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "@me")
@@ -833,9 +832,7 @@ def start(names, hours):
         options = ("--label", "watch", "--assignee", owner, "--body-file", "BODY")
         url = gh("issue", "create", "--title", title, *options, body=body)
         issue = url.strip().rsplit("/", 1)[1]
-        fields = (f"issue={issue}", f"cities={name}", f"hours={hours}")
-        fields = [x for field in fields for x in ("-f", field)]
-        gh("workflow", "run", "watch.yml", *fields)
+        launch(issue=issue, cities=name, hours=hours)
         print(f"{name}: issue {issue}")
 
 
@@ -893,14 +890,8 @@ def follow(issue, end, names):
             for name, row, _ in news:  # not announced: try again next time
                 memory[name][row]["told"] = 0
         if due >= begin + timedelta(hours=JOB_HOURS):
-            inputs = {
-                "issue": issue,
-                "end": end.isoformat(),
-                "cities": ", ".join(c["name"] for c in cities),
-            }
-            fields = [x for k, v in inputs.items() for x in ("-f", f"{k}={v}")]
-            gh("workflow", "run", "watch.yml", *fields)
-            return
+            names = ", ".join(c["name"] for c in cities)
+            return launch(issue=issue, end=end.isoformat(), cities=names)
         time.sleep(max(0, (due - datetime.now(UTC)).total_seconds()))
 
 

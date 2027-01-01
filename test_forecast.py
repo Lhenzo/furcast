@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 import forecast as f
 
+for name in ("CITIES", "SAVED", "DAILY"):  # set by the workflow
+    os.environ.pop(name, None)
 TODAY = datetime.now(ZoneInfo("Europe/Paris")).date()
 DAYS = [(date(2026, 12, 27) + timedelta(n)).isoformat() for n in range(8)]
 
@@ -23,11 +25,21 @@ def fake(rain):
     data = {
         "days": DAYS,
         "rain": {m["id"]: [rain(m)] * 8 for m in f.MODELS},
-        "rain3h": {},
-        "rain1h": {},
+        **{k: {} for k in ("rain3h", "rain1h", "gust1h", "temp1h", "cloud1h", "snow")},
+        **{k: [None] * 8 for k in ("temp6h", "cloud6h", "gust6h")},
     }
     for key, value in {"gust": 40, "tmax": 9, "tmin": -0.3, "cloud": 20}.items():
         data[key] = {m["id"]: [value] * 8 for m in f.MODELS}
+    return data
+
+
+def by_hour(rain):
+    """The same weather, known for each hour."""
+    data = fake(rain)
+    for key, hourly in {"gust": "gust1h", "cloud": "cloud1h", "tmax": "temp1h"}.items():
+        data[hourly] = {i: v[:1] * 191 for i, v in data[key].items()}
+    data["rain1h"] = {i: [v[0] / 24] * 191 for i, v in data["rain"].items()}
+    data["rain3h"] = {i: [v[0] / 8] * 64 for i, v in data["rain"].items()}
     return data
 
 
@@ -81,12 +93,11 @@ assert {k: x["level"] for k, x in found[6].items()} == {"gust": 1, "hour": 1, "t
 assert {k: x["level"] for k, x in found[7].items()} == {"tmin": 2}
 
 # Averages skip models that stop before the end of the day
-hourly = {
-    f"temperature_2m_{m['id']}": [5] * 6 + [6] * 6 + [9] * 6 + [7] * 6 for m in f.MODELS
-}
-hourly[f"temperature_2m_{f.MODELS[0]['id']}"] = [30] * 20 + [None] * 4
-assert f.day_averages(hourly, "temperature_2m", 0) == [5, 6, 9, 7]
-assert f.day_averages(hourly, "temperature_2m", 1) is None
+temps = {m["id"]: [5] * 6 + [6] * 6 + [9] * 6 + [7] * 6 for m in f.MODELS}
+temps |= {m["id"]: [30] * 20 + [None] * 4 for m in f.MODELS[:12]}
+assert f.by_part(temps, 0, f.mean) == [5, 6, 9, 7]
+assert f.by_part(temps, 0, f.mean, 13) == [None, None, 9, 7]
+assert f.by_part(temps, 1, f.mean) is None
 
 # Winter: dark until 8:00 and from 17:00
 hourly = {f"is_day_{f.MODELS[3]['id']}": [0] * 9 + [1] * 8 + [0] * 7}
@@ -94,15 +105,14 @@ assert f.day_nights(hourly, 0) == [True, False, False, True]
 assert f.day_nights(hourly, 1) is None
 
 # Strongest gust of each part, without the models that give none
-hourly = {
-    f"wind_gusts_10m_{m['id']}": [99] + [20] * 5 + [30] + [10] * 6 + [70] * 6 + [40] * 6
-    for m in f.MODELS[1:]
-}
-assert f.day_gusts(hourly, 0) == [30, 10, 70, 40]
-assert f.day_gusts(hourly, 1) is None
+gusts = [20] * 5 + [30] + [10] * 6 + [70] * 6 + [40] * 5
+gusts = {m["id"]: gusts for m in f.MODELS[1:]}
+assert f.by_part(gusts, 0, max) == [30, 10, 70, 40]  # the last hour is never known
+assert f.by_part(gusts, 1, max) is None
 
 # Wind from 350° and 10° makes north, not south
 for n, m in enumerate(f.MODELS[1:]):
+    hourly[f"wind_gusts_10m_{m['id']}"] = [20] * 25
     hourly[f"wind_direction_10m_{m['id']}"] = (
         [0] + [350 + 20 * (n % 2)] * 6 + [90] * 6 + [180 * (n % 2)] * 6 + [270] * 6
     )
@@ -170,11 +180,24 @@ assert (
 assert "data/charts" not in body
 assert len(f.parse_final(drawn, date(2026, 12, 27))["Saint Malo"]["days"]) == 7
 
-# 1 mm stamped 3:00 fell before 3:00, so in the first block
-hours = [0] * 24
-hours[3] = 1
-assert f.three_hours(hours) == [1, 0, 0, 0, 0, 0, 0, 0]
-assert f.three_hours([None] * 24) == [None] * 8
+assert f.three_hours([0, 0, 1] + [0] * 20) == [1, 0, 0, 0, 0, 0, 0, 0]
+assert f.three_hours([None] * 23) == [None] * 8
+
+# 1 mm stamped 3:00 fell before 3:00, so in the first block. A model can give -0.1
+DAILY = {"rain": 4, "gust": 40, "tmax": 9, "tmin": 1, "cloud": 20}
+reply = {"daily": {"time": DAYS}, "hourly": {}}
+for m in f.MODELS:
+    for key, value in DAILY.items():
+        reply["daily"][f"{f.VARS[key][0]}_{m['id']}"] = [value] * 8
+    reply["hourly"][f"precipitation_{m['id']}"] = [-0.1, 0, 0, 1] + [-0.1] * 188
+    reply["hourly"][f"wind_gusts_10m_{m['id']}"] = [99] + [20.4] * 191
+real = f.get_json
+f.get_json = lambda url, query: reply
+got = f.fetch(f.CONFIG["cities"][0])
+f.get_json = real
+assert got["rain3h"]["ecmwf_ifs"] == [1] + [0] * 63
+assert got["gust1h"]["ecmwf_ifs"] == [20] * 191 and got["gust6h"] == [[20] * 4] * 8
+assert got["temp6h"] == [None] * 8 and got["temp1h"] == {}
 
 
 # Same 7 mm: one hour in the morning, or seven hours from noon
@@ -348,7 +371,7 @@ with tempfile.TemporaryDirectory() as folder:
         if city["name"] == "London":
             raise RuntimeError("down")
         return {
-            **fake(lambda m: 0),
+            **by_hour(lambda m: 0),
             "days": [(TODAY + timedelta(n)).isoformat() for n in range(8)],
         }
 
@@ -384,7 +407,7 @@ with tempfile.TemporaryDirectory() as folder:
     cards.draw = lambda name, text, models, path: seen.update({name: models})
     sys.modules["cards"] = cards
     f.fetch = lambda city: {
-        **fake(lambda m: 4),
+        **by_hour(lambda m: 4),
         "days": days,
         "temp6h": [[1, 2, 3, 4]] * 8,
     }
@@ -469,12 +492,10 @@ for m in f.MODELS:
     i = m["id"]
     full_day["rain1h"][i] = [1 if n % 24 in (3, 4, 20) else 0 for n in steps]
     full_day["rain3h"][i] = [0, 2, 0, 0, 0, 0, 1, 0] * 8
-    full_day.setdefault("gust1h", {})[i] = [90 if n % 24 == 9 else 30 for n in steps]
-    full_day.setdefault("temp1h", {})[i] = [n % 24 for n in range(48)]
-    full_day.setdefault("cloud1h", {})[i] = [
-        100 if n % 24 > 17 else 0 for n in range(48)
-    ]
-    full_day.setdefault("snow", {})[i] = [9] * 8
+    full_day["gust1h"][i] = [90 if n % 24 == 9 else 30 for n in steps]
+    full_day["temp1h"][i] = [n % 24 for n in range(48)]
+    full_day["cloud1h"][i] = [100 if n % 24 > 17 else 0 for n in range(48)]
+    full_day["snow"][i] = [9] * 8
 full_day |= {"gust6h": [[30, 90, 30, 30] for _ in DAYS]}
 full_day |= {"temp6h": [[2, 8, 14, 20] for _ in DAYS]}
 before = json.dumps(full_day)
@@ -493,7 +514,7 @@ assert got == {
     "snow": [9, 1, 9],
 }, got
 assert part["gust6h"][:2] == [[30, 90, 30, 30], [None, None, None, 30]], part["gust6h"]
-assert part["temp6h"][1] == [None, None, None, 20]
+assert part["temp6h"][1] == [None, None, None, 20.5]
 assert part["rain3h"]["ecmwf_ifs"][8:16] == [None] * 6 + [1, 0]
 night = f.left_of(full_day, DAYS[1], 4)["rain3h"]["ecmwf_ifs"]
 assert night[8:16] == [None, 1, 0, 0, 0, 0, 1, 0]  # cut in the middle of a block
@@ -508,15 +529,16 @@ assert (
     and len(days["Paris"]["days"]) == 7
 )
 late_morning = f.left_of(full_day, DAYS[1], 11)
-assert late_morning["temp6h"][1] == [None, 11, 14, 20]  # one hour left of the morning
+assert late_morning["temp6h"][1] == [
+    None,
+    11,
+    14.5,
+    20.5,
+]  # one hour left of the morning
 assert late_morning["gust6h"][1] == [None, 30, 30, 30]  # the 90 km/h came before
 assert "Mon 28: 🌦️ 11/23°C, moderate rain in the evening (1 mm), gusts 30 km/h\n" in (
     f.message(late_morning, range(1, 8))
 )
-older = {k: v for k, v in full_day.items() if k not in {"temp1h", "cloud1h", "snow"}}
-assert (
-    f.left_of(older, DAYS[1], 18)["tmax"]["ecmwf_ifs"][1] == 9
-)  # not saved by the hour
 
 with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     f.ROOT = Path(folder)
@@ -553,9 +575,8 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     assert run_alert(75, (7, "CLOSED", body)) == []
     assert run_alert(95, (7, "CLOSED", body))[0][0] == "create"
     assert run_alert(75, (9, "OPEN", body), (7, "CLOSED", over))[0][1] == "9"
-    # The issue of all cities, before January 2027: it stays with Paris, even once over
-    for before in (alert.STATE.format("{}"), "no state"):
-        assert run_alert(75, (22, "OPEN", before))[0][:2] == ("edit", "22")
+    # An issue labelled by hand is left alone
+    assert run_alert(75, (22, "OPEN", "my own notes"))[0][0] == "create"
 
     # Other cities: big events only, when the median says so. Paris is calm in its last run
     run_alert(40)

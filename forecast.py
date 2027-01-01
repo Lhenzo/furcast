@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from statistics import fmean as mean
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).parent
@@ -156,46 +157,43 @@ def fetch(city):
         },
     )
     daily, hourly = reply["daily"], reply["hourly"]
-    out = {"days": daily["time"], "rain3h": {}, "rain1h": {}, "gust1h": {}}
-    for m in MODELS:
-        hours = hourly.get(f"precipitation_{m['id']}") or []
-        blocks = three_hours(hours)
-        if any(b is not None for b in blocks):
-            out["rain3h"][m["id"]] = blocks
-            # item 0 is the rain from 0h to 1h, see `three_hours`
-            out["rain1h"][m["id"]] = [
-                None if v is None else max(0, v) for v in hours[1:]
-            ]
-        gusts = hourly.get(f"wind_gusts_10m_{m['id']}") or []
-        if any(v is not None for v in gusts):  # same hours as rain1h
-            out["gust1h"][m["id"]] = [
-                None if v is None else round(v) for v in gusts[1:]
-            ]
+    out = {"days": daily["time"]}
     for key, var in {**{k: v for k, (v, _) in VARS.items()}, **KEPT}.items():
-        out[key] = {}
-        for m in MODELS:
-            values = daily.get(f"{var}_{m['id']}")
-            if values and any(v is not None for v in values):
-                if key == "rain":  # can be -0.1
-                    values = [None if v is None else max(0, v) for v in values]
-                out[key][m["id"]] = values
+        out[key] = by_model(daily, var)
+    rain = by_model(hourly, "precipitation")
+    for series in (out["rain"], rain):  # can be -0.1
+        series.update({i: [v and max(0, v) for v in h] for i, h in series.items()})
     if len(out["rain"]) < 5:
         raise RuntimeError(
             f"{city['name']}: only {len(out['rain'])} models returned data"
         )
+    # rain and gusts are stamped at the end of the hour: item 0 becomes 0h to 1h
+    out["rain1h"] = {i: h[1:] for i, h in rain.items()}
+    out["rain3h"] = {i: three_hours(h) for i, h in out["rain1h"].items()}
+    out["gust1h"] = {
+        i: [None if v is None else round(v) for v in h[1:]]
+        for i, h in by_model(hourly, "wind_gusts_10m").items()
+    }
+    temps, clouds = (by_model(hourly, v) for v in ("temperature_2m", "cloud_cover"))
     days = range(len(out["days"]))
-    for key, var in (("temp1h", "temperature_2m"), ("cloud1h", "cloud_cover")):
-        out[key] = {}  # two days: the last data saved can be from yesterday
-        for m in MODELS:
-            hours = (hourly.get(f"{var}_{m['id']}") or [])[:48]
-            if any(v is not None for v in hours):
-                out[key][m["id"]] = hours
-    out["temp6h"] = [day_averages(hourly, "temperature_2m", day) for day in days]
-    out["cloud6h"] = [day_averages(hourly, "cloud_cover", day) for day in days]
-    out["gust6h"] = [day_gusts(hourly, day) for day in days]
+    for key, series, total in (
+        ("temp6h", temps, mean),
+        ("cloud6h", clouds, mean),
+        ("gust6h", out["gust1h"], max),
+    ):
+        out[key] = [by_part(series, day, total) for day in days]
     out["wind6h"] = [day_directions(hourly, day) for day in days]
     out["night6h"] = [day_nights(hourly, day) for day in days]
+    # two days: the last data saved can be from yesterday
+    out["temp1h"] = {i: h[:48] for i, h in temps.items()}
+    out["cloud1h"] = {i: h[:48] for i, h in clouds.items()}
     return out
+
+
+def by_model(reply, variable):
+    """{model id: values} of a variable, for the models that have it."""
+    found = {m["id"]: reply.get(f"{variable}_{m['id']}") or [] for m in MODELS}
+    return {i: h for i, h in found.items() if any(v is not None for v in h)}
 
 
 def first_day(now):
@@ -213,9 +211,8 @@ def left_of(data, day, hour):
     d = data["days"].index(day)
     first, end = d * 24 + hour, d * 24 + 24
 
-    def hours(key, m, a=first, b=end):
-        found = data.get(key, {}).get(m["id"], [])[a:b]
-        return [v for v in found if v is not None]
+    def left(key, i, start=first, stop=end):
+        return [v for v in data[key].get(i, [])[start:stop] if v is not None]
 
     whole = {i: values[d] for i, values in data["rain"].items()}
     for key, hourly, total in (
@@ -223,82 +220,48 @@ def left_of(data, day, hour):
         ("gust", "gust1h", max),
         ("tmin", "temp1h", min),
         ("tmax", "temp1h", max),
-        ("cloud", "cloud1h", lambda v: sum(v) / len(v)),
+        ("cloud", "cloud1h", mean),
     ):
-        for m in MODELS:
-            if data.get(hourly) and m["id"] in data[key]:  # else an older file
-                found = hours(hourly, m)
-                enough = len(found) >= end - first - 1
-                data[key][m["id"]][d] = total(found) if enough else None
-    for i, values in data.get("snow", {}).items():  # no hourly snow: as much as rain
-        rain = data["rain"].get(i, [None] * len(data["days"]))[d]
+        for i, values in data[key].items():
+            found = left(hourly, i)
+            values[d] = total(found) if len(found) >= end - first - 1 else None
+    for i, values in data["snow"].items():  # no hourly snow: as much as rain
+        rain = data["rain"].get(i, [None] * (d + 1))[d]
         if values[d] and whole.get(i) and rain is not None:
             values[d] *= min(1, rain / whole[i])
-
-    for p in range(4):
-        a, b = max(first, d * 24 + 6 * p), d * 24 + 6 * p + 6
-        for key, hourly, total in (
-            ("temp6h", "temp1h", lambda v: sum(v) / len(v)),
-            ("cloud6h", "cloud1h", lambda v: sum(v) / len(v)),
-            ("gust6h", "gust1h", max),
-        ):
-            if not (data.get(key) and data[key][d]):
-                continue
-            found = [
-                (total(v), m["weight"][band(d)])
-                for m in MODELS
-                if m["weight"][band(d)] and a < b and (v := hours(hourly, m, a, b))
-            ]
-            if a >= b or found:  # None: this part of the day is over
-                data[key][d][p] = round(weighted_median(found)) if found else None
-    for m in MODELS:
-        if rain := data["rain1h"].get(m["id"]):
-            rain[d * 24 : first] = [0] * hour
-        if gusts := data.get("gust1h", {}).get(m["id"]):
-            gusts[d * 24 : first] = [None] * hour
-        if blocks := data["rain3h"].get(m["id"]):
-            for n in range(8):
-                if 3 * n + 3 <= hour:
-                    blocks[d * 8 + n] = None
-                elif 3 * n < hour:
-                    found = hours("rain1h", m, first, d * 24 + 3 * n + 3)
-                    blocks[d * 8 + n] = round(sum(found), 1) if found else None
+    for key, hourly, total in (
+        ("temp6h", "temp1h", mean),
+        ("cloud6h", "cloud1h", mean),
+        ("gust6h", "gust1h", max),
+    ):
+        data[key][d] = by_part(data[hourly], d, total, hour)
+    for i, rain in data["rain1h"].items():
+        rain[d * 24 : first] = [0] * hour
+        blocks = data["rain3h"][i]
+        blocks[d * 8 : first // 3] = [None] * (hour // 3)
+        if hour % 3:
+            found = left("rain1h", i, first, first // 3 * 3 + 3)
+            blocks[first // 3] = round(sum(found), 1) if found else None
+    for gusts in data["gust1h"].values():
+        gusts[d * 24 : first] = [None] * hour
     return data
 
 
-def day_averages(hourly, variable, day):
-    """Average of a variable in each of the PARTS of a day."""
-    found = []
-    for m in MODELS:
-        hours = (hourly.get(f"{variable}_{m['id']}") or [])[day * 24 : day * 24 + 24]
-        if len(hours) == 24 and None not in hours and m["weight"][band(day)]:
-            found.append((hours, m["weight"][band(day)]))
-    parts = range(0, 24, 6)
-    return (
-        [
-            round(weighted_median([(sum(h[p : p + 6]) / 6, w) for h, w in found]), 1)
-            for p in parts
-        ]
-        if found
-        else None
-    )
-
-
-def day_gusts(hourly, day):
-    """Strongest gust in each of the PARTS of a day. Gusts are stamped at the end of the hour, like rain."""
-    parts = []
-    for p in range(day * 24 + 1, day * 24 + 25, 6):
-        found = []
-        for m in MODELS:
-            hours = [
-                v
-                for v in (hourly.get(f"wind_gusts_10m_{m['id']}") or [])[p : p + 6]
-                if v is not None
-            ]
-            if len(hours) >= 5 and m["weight"][band(day)]:
-                found.append((max(hours), m["weight"][band(day)]))
-        parts.append(round(weighted_median(found)) if found else None)
-    return None if None in parts else parts
+def by_part(series, day, total, hour=0):
+    """`total` of the hours in each of the PARTS of a day, from `hour` on. None for a part that is over."""
+    first, end, weigh = day * 24 + hour, day * 24 + 24, band(day)
+    found = [(series.get(m["id"], [])[first:end], m["weight"][weigh]) for m in MODELS]
+    if total is mean:  # it would jump when a model stops in the middle of the day
+        found = [(h, w) for h, w in found if len(h) == end - first and None not in h]
+    parts = [None] * (hour // 6)
+    for p in range(hour // 6 * 6, 24, 6):
+        start, stop = max(0, p - hour), p + 6 - hour
+        known = [([v for v in h[start:stop] if v is not None], w) for h, w in found]
+        known = [(v, w) for v, w in known if v and w and len(v) >= stop - start - 1]
+        if not known:
+            return None
+        parts.append(round(weighted_median([(total(v), w) for v, w in known]), 1))
+    return parts
 
 
 def day_directions(hourly, day):
@@ -335,10 +298,10 @@ def day_nights(hourly, day):
 
 
 def three_hours(hours):
-    """Rain per 3 hours from midnight. An hour of rain is stamped at its end, hence the shift by one."""
+    """Rain per 3 hours from midnight."""
     blocks = []
-    for i in range(1, len(hours) + 1, 3):
-        known = [max(0, v) for v in hours[i : i + 3] if v is not None]
+    for i in range(0, len(hours), 3):
+        known = [v for v in hours[i : i + 3] if v is not None]
         blocks.append(round(sum(known), 1) if len(known) >= 2 else None)
     return blocks
 
@@ -436,26 +399,16 @@ def rain_text(data, day, s):
     if s["wet"] < 0.3:
         return "dry"
     r = rain_detail(data, day)
+    kind = "rain" if r["peak"] is None else f"{level(r['peak'])} rain"
     if s["tmax"] <= 1:  # same guess as `icon`
         kind = "snow"
-    elif r["peak"] is None:
-        kind = "rain"
-    else:
-        kind = f"{level(r['peak'])} rain"
     if not r["when"]:
         when = " at some point"
     elif len(r["when"]) == len(PARTS):
         when = " all day"
     else:
-        when = (
-            " in the "
-            + ", ".join(r["when"][:-1])
-            + (" and " if r["when"][1:] else "")
-            + r["when"][-1]
-        )
-        when = when.replace(
-            ", ", " and "
-        )  # a comma would end the rain part when the issue is read back
+        # no comma: it would end the rain part when the issue is read back
+        when = " in the " + " and ".join(r["when"])
     return f"{'maybe ' if s['unsure'] else ''}{kind}{when} ({r['mm']:.0f} mm)"
 
 
@@ -529,11 +482,9 @@ def dangers(data, days):
             value = weighted_median(found)
             extreme = sum(w for v, w, _ in found if v * side >= limits[1] * side)
             share = extreme / sum(w for _, w, _ in found)
-            if value * side >= limits[1] * side:
-                level = 2
-            elif value * side >= limits[0] * side or share >= 0.3:
-                level = 1
-            else:
+            level = sum(value * side >= limit * side for limit in limits)
+            level = level or int(share >= 0.3)
+            if not level:
                 continue
             most, _, model = max(found, key=lambda v: v[0] * side)
             out.setdefault(d, {})[key] = {
@@ -722,7 +673,6 @@ def draft(charts=False):
             continue
         start, hour = first_day(now.astimezone(ZoneInfo(city["tz"])))
         days = shown_days(data, start)
-        data.pop("from", None)
         shown = data
         if hour and str(start) in data["days"]:
             shown = left_of(data, str(start), hour)
@@ -732,16 +682,15 @@ def draft(charts=False):
         save("raw", run, {city["name"]: data})
     if not forecasts:
         raise SystemExit("No city could be fetched.")
-    stamp = None
+    stamp = f"{now:%Y-%m-%d-%H%M}" if charts else None
     if charts:
         try:
             from charts import draw
 
-            name = f"{now:%Y-%m-%d-%H%M}"
-            draw(forecasts, name)
-            stamp = name
+            draw(forecasts, stamp)
         except Exception as error:  # the draft is still useful
             print(f"::warning::No charts: {error!r}")
+            stamp = None
     # ponytail: an issue holds 65,536 characters, about 7 cities. Beyond, open one per city
     body = build_issue(forecasts, stamp) + "\n\n" + RUN.format(run)
     if starts:
@@ -767,12 +716,9 @@ def parse_rain(rest):
     text = " ".join(p for p in rest.lower().split(",") if falling(p))
     mm = re.search(r"(\d+(?:\.\d+)?) mm", text)
     level = re.search(r"light|moderate|heavy", text)
+    dry = 0.0 if not text and "dry" in rest.lower() else None
     return {
-        "rain": float(mm[1])
-        if mm
-        else 0.0
-        if not text and "dry" in rest.lower()
-        else None,
+        "rain": float(mm[1]) if mm else dry,
         "level": level[0] if level else None,
         "when": [p for p in PARTS if p in text or "all day" in text],
         "maybe": "maybe" in text,
@@ -832,23 +778,18 @@ def final(body_file, day):
         try:
             from cards import draw
 
-            data = used.get(name, {})
+            data, over = used.get(name, {}), {}
             if data and name in starts:
-                day, hour = starts[name].split("T")
-                data = left_of(data, day, int(hour[:2]))
-            numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
-            models = {n: {} for n in numbers}
-            for key in ("temp6h", "cloud6h", "gust6h", "wind6h", "night6h"):
-                for n, parts in zip(numbers, data.get(key, [])):
-                    models[n][key] = parts
-            if data and name in starts:
-                models[str(date.fromisoformat(day).day)]["over"] = int(hour[:2]) // 6
-            draw(
-                name,
-                c["text"],
-                models,
-                ROOT / "data" / "charts" / chart_name(stamp, {"name": name}, "card"),
-            )
+                first, hour = starts[name][:10], int(starts[name][11:13])
+                data, over = left_of(data, first, hour), {first: hour // 6}
+            models = {}
+            for n, d in enumerate(data.get("days", [])):
+                keys = ("temp6h", "cloud6h", "gust6h", "wind6h", "night6h")
+                parts = {key: data[key][n] for key in keys if key in data}
+                number = str(date.fromisoformat(d).day)
+                models[number] = {**parts, "over": over.get(d, 0)}
+            card = chart_name(stamp, {"name": name}, "card")
+            draw(name, c["text"], models, ROOT / "data" / "charts" / card)
             print(image("forecast", stamp, {"name": name}, "card") + "\n")
         except Exception as error:  # the text is saved anyway
             print(f"No image: {error!r}\n")
@@ -869,15 +810,10 @@ def save(kind, name, cities):
     """Add cities to a file."""
     path = ROOT / "data" / kind / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = (
-        json.loads(path.read_text(encoding="utf-8"))
-        if path.exists()
-        else {"cities": {}}
-    )
-    content["cities"].update(cities)
-    path.write_text(
-        json.dumps(content, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-    )
+    if path.exists():
+        cities = json.loads(path.read_text(encoding="utf-8"))["cities"] | cities
+    text = json.dumps({"cities": cities}, ensure_ascii=False, separators=(",", ":"))
+    path.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":
