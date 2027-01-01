@@ -29,8 +29,7 @@ JOB_HOURS = 5.5  # GitHub stops a job after 6 hours: the next one takes over
 CALM_HOURS = 2  # without danger, before the same danger is announced again
 CLOSE = 25  # km from the center: a report counts by itself. Further out, something must confirm it
 SAME = 3  # km: closer, two reports are one place, and cannot confirm each other
-# minutes: stations publish every hour, airports every 30 minutes
-FRESH = {True: 100, False: 70}
+FRESH = 100  # minutes: stations publish every hour, often late
 TREND = 10  # km/h in an hour: below, the wind is steady
 NEAR, OVER = 30, 10  # km from the center: radar
 FLASH_NEAR, FLASH_OVER = 50, 20  # km from the center: lightning
@@ -110,7 +109,7 @@ def airports(city):
     return [
         report(
             city,
-            re.sub(r"\s+(Arpt|Intl|Fld)?,.*", "", r["name"]),
+            re.sub(r"(\s+(Arpt|Intl|Fld))?,.*", "", r["name"]),
             r["lat"],
             r["lon"],
             datetime.fromtimestamp(r["obsTime"], UTC),
@@ -191,7 +190,7 @@ def recent(reports, now):
             if (p["place"], p["station"]) == (r["place"], r["station"])
         ]
         last = max(p["time"] for p in place)
-        oldest = now - timedelta(minutes=FRESH[r["station"]])
+        oldest = now - timedelta(minutes=FRESH)
         if r["time"] < max(oldest, last - timedelta(minutes=45)):
             continue
         before = [

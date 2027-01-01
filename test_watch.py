@@ -45,6 +45,11 @@ assert [(r["place"], r["gust"], r["before"], r["km"]) for r in reports] == [
     ("Orly", 93, 56, 17),
 ], reports
 assert w.hail([], reports)["level"] == w.lightning([], reports)["level"] == 0
+# On 1 January 2027, the last reports came 74 minutes late: better than nothing
+for late, kept in ((74, ["Villacoublay"]), (101, [])):
+    when = {"name": "Villacoublay, ID, FR", "obsTime": NOW.timestamp() - late * 60}
+    reply = [{**reply[0], **when}]
+    assert [r["place"] for r in w.recent(w.airports(PARIS), NOW)] == kept
 
 # Stations: names, units, false values, two entries for one place, one or several stations
 ranges = {

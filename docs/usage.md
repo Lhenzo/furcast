@@ -42,7 +42,7 @@ Limits are in `config.toml`, explained in [Method](method.md#alerts).
 
 1. Add the label `watch` to the alert issue, a few hours before the danger. It works from the GitHub app. Without an alert: Actions, watch, Run workflow, with the cities, such as `Toulouse, Lyon`, and the number of hours. Each city gets its own issue and its own watch, even outside `config.toml`. Several watches can run at the same time, one per issue.
 2. A comment appears within two minutes and is rewritten every 15 minutes, without a notification: links to check at a glance, one line that sums up, then the details of each danger, the official warning and the next hour. Snow and temperature only appear when they matter.
-3. A new comment with a mention comes only when something reaches a level for the first time, 🟠 then 🔴, or comes back after two calm hours. It ends with a message ready to share, made from what was measured and the next hour. Read it before sending: it can be up to an hour behind for a weather station, and the time of each measure is written.
+3. A new comment with a mention comes only when something reaches a level for the first time, 🟠 then 🔴, or comes back after two calm hours. It ends with a message ready to share, made from what was measured and the next hour. Read it before sending: a measure can be up to 100 minutes old, and its time is always written. Older ones are not used.
 4. It ends by itself after 11 hours. Closing the issue or removing the label stops it at the next check, within 15 minutes.
 
 | Row | 🟠 | 🔴 |
