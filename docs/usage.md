@@ -12,6 +12,7 @@
 In Actions, forecast, Run workflow:
 
 - **Cities**: names separated by commas, such as `Nice` or `Lyon, Paris`. Empty means every city of `config.toml`. Other cities are looked up by name, and the issue shows which place was found.
+- **Days shown**: before 18:00, the rest of today, from the hour of the run to midnight, then the next 6 days. From 18:00 on, the next 7 days. The hour is the one of the city. The issue of Sunday, opened by the daily run, always shows 7 whole days from Monday.
 - **Use the last saved data**: opens the issue from the latest daily run, today's or yesterday's, without asking the models again. The first line says when the data was saved. If a city is missing from it, the models are asked as usual.
 
 ## Alerts

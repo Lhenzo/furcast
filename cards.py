@@ -97,24 +97,19 @@ def day_curve(day, parts):
     """Temperature of each part of the day, stretched to the lowest and highest of the text."""
     if day["tmin"] == day["tmax"]:
         return [day["tmin"]] * 4
-    if not parts or max(parts) == min(parts):
+    known = [p for p in parts or [] if p is not None]
+    if not known or max(known) == min(known):
         return None
-    return [
-        round(
-            day["tmin"]
-            + (p - min(parts)) * (day["tmax"] - day["tmin"]) / (max(parts) - min(parts))
-        )
-        for p in parts
-    ]
+    low, step = min(known), (day["tmax"] - day["tmin"]) / (max(known) - min(known))
+    return [None if p is None else round(day["tmin"] + (p - low) * step) for p in parts]
 
 
 def day_gusts(day, parts):
     """Gust of each part of the day, scaled to the strongest of the text."""
-    return (
-        [round(p * day["gust"] / max(parts)) for p in parts]
-        if parts and max(parts)
-        else None
-    )
+    most = max((p for p in parts or [] if p is not None), default=0)
+    if not most:
+        return None
+    return [None if p is None else round(p * day["gust"] / most) for p in parts]
 
 
 def fallen(day, part):
@@ -137,8 +132,9 @@ def skies(day, clouds):
     has = lambda signs: any(s in day["sky"] for s in signs)
     emoji = next((n for n, signs in enumerate(("☀", "⛅🌤🌥", "☁")) if has(signs)), None)
     if clouds:
-        found = [0 if c < 35 else 1 if c < 75 else 2 for c in clouds]
-        if emoji is None or min(found) <= emoji <= max(found):
+        found = [0 if (c or 0) < 35 else 1 if c < 75 else 2 for c in clouds]
+        known = [n for n, c in zip(found, clouds) if c is not None]
+        if known and (emoji is None or min(known) <= emoji <= max(known)):
             return found
     if emoji is None:
         emoji = 2 if has("🌧❄🌨⛈🌫") else 1
@@ -272,7 +268,7 @@ def arrow(ax, x, y, angle, color):
 
 
 def draw(city, text, models, path):
-    """`models`: {day number: {"temp6h": one value per part of the day, "cloud6h": ...}}."""
+    """`models`: {day number: {"temp6h": one value per part of the day, "cloud6h": ..., "over": parts already over}}."""
     title, days, notes = read(text)
     if not days:
         raise ValueError("no readable day")
@@ -313,7 +309,10 @@ def draw(city, text, models, path):
         curve = day_curve(d, found.get("temp6h"))
         sky = skies(d, found.get("cloud6h"))
         nights = found.get("night6h") or [True, False, False, True]
+        over = found.get("over", 0)
         for n, part in enumerate(f.PARTS):
+            if n < over:
+                continue
             x = LEFT + COLUMN * n
             icon(ax, x + COLUMN / 2, y + 44, d, part, sky[n], nights[n])
             if curve:
@@ -322,15 +321,20 @@ def draw(city, text, models, path):
             strip(ax, x + 10, x + COLUMN - 10, y + 148, d, part)
         if not curve:  # no data from the models
             middle, span = (d["tmin"] + d["tmax"]) / 2, f"{d['tmin']}° to {d['tmax']}°"
-            box(LEFT + 5, y + 82, 4 * COLUMN - 10, 44, 10, tint(middle))
-            write(LEFT + 2 * COLUMN, y + 105, span, 21, INK, "center")
+            x, width = LEFT + COLUMN * over, COLUMN * (4 - over)
+            box(x + 5, y + 82, width - 10, 44, 10, tint(middle))
+            write(x + width / 2, y + 105, span, 21, INK, "center")
         signs = [*thermometer(LEFT - 28, y + 105), *drops(LEFT - 28, y + 148)]
         if d["gust"] is not None:
             signs += wind(LEFT - 28, y + 184)
             blow = day_gusts(d, found.get("gust6h")) or [d["gust"]]
             angles = found.get("wind6h") if len(blow) == 4 else None
             for n, g in enumerate(blow):
-                x = LEFT + 4 * COLUMN * (n + 0.5) / len(blow)
+                x = LEFT + COLUMN * (n + 0.5)
+                if len(blow) == 1:
+                    x = LEFT + COLUMN * (4 + over) / 2
+                elif n < over or g is None:
+                    continue
                 color = STRONG if g >= WINDY else DIM
                 if angles:
                     if angles[n] is not None:

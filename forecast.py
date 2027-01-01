@@ -7,6 +7,7 @@ SAVED=true python forecast.py draft         reuse the last saved data
 python forecast.py final BODY.md DATE       read the corrected issue, write data/final/<date>.json and one image per city
 """
 
+import copy
 import json
 import math
 import os
@@ -27,6 +28,7 @@ CONFIG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 MODELS = CONFIG["models"]
 SHOWN_DAYS = 7
 SHOWN_CHECKS = 3
+EVENING = 18  # a run by hand before this hour shows the rest of today, then 6 days
 WET_MM = 1.0  # in a day: a wet day
 BLOCK_WET_MM = 0.3  # in 3 hours: wet in the rain chart
 PART_WET_MM = 0.5  # in 6 hours: this part of the day is named in the text
@@ -64,6 +66,7 @@ EDITING = """<details><summary>How to correct this draft</summary>
 
 </details>"""
 RUN = "<!-- run: {} -->"  # in the issue: which file of data/raw it was made from
+START = "<!-- start: {} -->"  # and the first hour shown in each city, when the day is not whole
 LINE = re.compile(r"^\w{3} (\d{1,2}): .*?(-?\d+)/(-?\d+)°C(.*)$", re.M)
 
 
@@ -181,12 +184,86 @@ def fetch(city):
             f"{city['name']}: only {len(out['rain'])} models returned data"
         )
     days = range(len(out["days"]))
+    for key, var in (("temp1h", "temperature_2m"), ("cloud1h", "cloud_cover")):
+        out[key] = {}  # two days: the last data saved can be from yesterday
+        for m in MODELS:
+            hours = (hourly.get(f"{var}_{m['id']}") or [])[:48]
+            if any(v is not None for v in hours):
+                out[key][m["id"]] = hours
     out["temp6h"] = [day_averages(hourly, "temperature_2m", day) for day in days]
     out["cloud6h"] = [day_averages(hourly, "cloud_cover", day) for day in days]
     out["gust6h"] = [day_gusts(hourly, day) for day in days]
     out["wind6h"] = [day_directions(hourly, day) for day in days]
     out["night6h"] = [day_nights(hourly, day) for day in days]
     return out
+
+
+def first_day(now):
+    """First day to show, and its first hour. The daily run always shows whole days."""
+    if os.environ.get("DAILY") == "true":
+        return now.date() + timedelta(now.hour >= 12), 0
+    if now.hour >= EVENING:
+        return now.date() + timedelta(1), 0
+    return now.date(), now.hour
+
+
+def left_of(data, day, hour):
+    """Copy of the data where a day only holds what comes from `hour` on."""
+    data = {**copy.deepcopy(data), "from": f"{day}T{hour:02}:00"}
+    d = data["days"].index(day)
+    first, end = d * 24 + hour, d * 24 + 24
+
+    def hours(key, m, a=first, b=end):
+        found = data.get(key, {}).get(m["id"], [])[a:b]
+        return [v for v in found if v is not None]
+
+    whole = {i: values[d] for i, values in data["rain"].items()}
+    for key, hourly, total in (
+        ("rain", "rain1h", sum),
+        ("gust", "gust1h", max),
+        ("tmin", "temp1h", min),
+        ("tmax", "temp1h", max),
+        ("cloud", "cloud1h", lambda v: sum(v) / len(v)),
+    ):
+        for m in MODELS:
+            if data.get(hourly) and m["id"] in data[key]:  # else an older file
+                found = hours(hourly, m)
+                enough = len(found) >= end - first - 1
+                data[key][m["id"]][d] = total(found) if enough else None
+    for i, values in data.get("snow", {}).items():  # no hourly snow: as much as rain
+        rain = data["rain"].get(i, [None] * len(data["days"]))[d]
+        if values[d] and whole.get(i) and rain is not None:
+            values[d] *= min(1, rain / whole[i])
+
+    for p in range(4):
+        a, b = max(first, d * 24 + 6 * p), d * 24 + 6 * p + 6
+        for key, hourly, total in (
+            ("temp6h", "temp1h", lambda v: sum(v) / len(v)),
+            ("cloud6h", "cloud1h", lambda v: sum(v) / len(v)),
+            ("gust6h", "gust1h", max),
+        ):
+            if not (data.get(key) and data[key][d]):
+                continue
+            found = [
+                (total(v), m["weight"][band(d)])
+                for m in MODELS
+                if m["weight"][band(d)] and a < b and (v := hours(hourly, m, a, b))
+            ]
+            if a >= b or found:  # None: this part of the day is over
+                data[key][d][p] = round(weighted_median(found)) if found else None
+    for m in MODELS:
+        if rain := data["rain1h"].get(m["id"]):
+            rain[d * 24 : first] = [0] * hour
+        if gusts := data.get("gust1h", {}).get(m["id"]):
+            gusts[d * 24 : first] = [None] * hour
+        if blocks := data["rain3h"].get(m["id"]):
+            for n in range(8):
+                if 3 * n + 3 <= hour:
+                    blocks[d * 8 + n] = None
+                elif 3 * n < hour:
+                    found = hours("rain1h", m, first, d * 24 + 3 * n + 3)
+                    blocks[d * 8 + n] = round(sum(found), 1) if found else None
+    return data
 
 
 def day_averages(hourly, variable, day):
@@ -416,6 +493,9 @@ def message(data, days):
             f"{label(data['days'][d])}: {icon(s)} {round(s['tmin'])}/{round(s['tmax'])}°C, "
             f"{rain_text(data, d, s)}{gust}{' ❓' if s['unsure'] else ''}"
         )
+    if "from" in data:
+        day, hour = data["from"].split("T")
+        lines += ["", f"{label(day)}: from {hour}."]
     for d in midnight_rain(data, days):
         lines += [
             "",
@@ -624,13 +704,12 @@ def build_issue(forecasts, stamp=None):
 
 def draft(charts=False):
     now = datetime.now(ZoneInfo("Europe/Paris"))
-    start = now.date() + timedelta(now.hour >= 12)  # today, or tomorrow after noon
     cities = pick_cities(os.environ.get("CITIES", ""))
     run, old, failed = None, {}, []
     if os.environ.get("SAVED") == "true":
         run, old = saved([c["name"] for c in cities], now.date())
     run = run or f"{now.astimezone(UTC):%Y-%m-%dT%H%MZ}"
-    forecasts = []
+    forecasts, starts = [], {}
     for city in cities:
         try:
             data = old.get(city["name"]) or {
@@ -641,9 +720,15 @@ def draft(charts=False):
             print(f"::error::{city['name']}: {error!r}")
             failed.append(city["name"])
             continue
+        start, hour = first_day(now.astimezone(ZoneInfo(city["tz"])))
         days = shown_days(data, start)
-        data["draft"] = message(data, days)  # to compare with the corrected text
-        forecasts.append((city, data, days))
+        data.pop("from", None)
+        shown = data
+        if hour and str(start) in data["days"]:
+            shown = left_of(data, str(start), hour)
+            starts[city["name"]] = shown["from"]  # the file keeps the whole day
+        data["draft"] = message(shown, days)  # to compare with the corrected text
+        forecasts.append((city, shown, days))
         save("raw", run, {city["name"]: data})
     if not forecasts:
         raise SystemExit("No city could be fetched.")
@@ -659,6 +744,8 @@ def draft(charts=False):
             print(f"::warning::No charts: {error!r}")
     # ponytail: an issue holds 65,536 characters, about 7 cities. Beyond, open one per city
     body = build_issue(forecasts, stamp) + "\n\n" + RUN.format(run)
+    if starts:
+        body += "\n" + START.format(json.dumps(starts, ensure_ascii=False))
     if old:
         fetched = datetime.fromisoformat(forecasts[0][1]["fetched"])
         body = f"Made from the data saved on **{fetched:%a %d %b at %H:%M}**.\n\n{body}"
@@ -729,8 +816,12 @@ def final(body_file, day):
         run, used = run[1], json.loads(path.read_text(encoding="utf-8"))["cities"]
     else:  # issue opened before runs were named
         run, used = saved(list(cities), date.fromisoformat(day))
+    starts = re.search(START.format("({.*})"), body)
+    starts = json.loads(starts[1]) if starts else {}
     for name, c in cities.items():
         c.update(run=run, draft=used.get(name, {}).get("draft"))
+        if name in starts:
+            c["from"] = starts[name]  # the numbers of that day start at this hour
     save("final", day, cities)
     stamp = f"{datetime.now(ZoneInfo('Europe/Paris')):%Y-%m-%d-%H%M}"
     (ROOT / "data" / "charts").mkdir(parents=True, exist_ok=True)
@@ -742,11 +833,16 @@ def final(body_file, day):
             from cards import draw
 
             data = used.get(name, {})
+            if data and name in starts:
+                day, hour = starts[name].split("T")
+                data = left_of(data, day, int(hour[:2]))
             numbers = [str(date.fromisoformat(d).day) for d in data.get("days", [])]
             models = {n: {} for n in numbers}
             for key in ("temp6h", "cloud6h", "gust6h", "wind6h", "night6h"):
                 for n, parts in zip(numbers, data.get(key, [])):
                     models[n][key] = parts
+            if data and name in starts:
+                models[str(date.fromisoformat(day).day)]["over"] = int(hour[:2]) // 6
             draw(
                 name,
                 c["text"],

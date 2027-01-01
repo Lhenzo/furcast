@@ -57,6 +57,7 @@ jobs:
         env:
           CITIES: ${{ inputs.cities }}
           SAVED: ${{ inputs.saved }}
+          DAILY: ${{ github.event_name == 'schedule' || inputs.daily || false }} # whole days only
       - name: Try again on another machine
         # Open-Meteo limits each address, and GitHub's machines share theirs with strangers
         if: ${{ failure() && steps.draft.outcome == 'failure' && hashFiles('draft.md') == '' && inputs.attempt != '3' }}

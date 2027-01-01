@@ -109,7 +109,7 @@ def rain_chart(city, data, days, path):
     ax.set_xticks(hours, [f"{x % 8 * 3}h" for x in hours], fontsize=8)
     keys = [
         Patch(color=c, label=f"{name} rain") for name, c in f.RAIN_COLORS.items()
-    ] + [Patch(color=NO_DATA, label="no data")]
+    ] + [Patch(color=NO_DATA, label="no data, or already over")]
     fig.legend(handles=keys, loc="outside lower center", ncols=4, frameon=False)
     save(fig, path)
 

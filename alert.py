@@ -274,12 +274,14 @@ def write_issue(city, data, issue, wanted, warnings, now):
     """Open, rewrite or comment the alert of one city. `wanted`: typed by hand."""
     owner, name = os.environ.get("GITHUB_REPOSITORY_OWNER", "owner"), city["name"]
     is_open = issue["state"] == "OPEN"
-    start = str(now.date() + timedelta(now.hour >= 12))  # as in the draft
+    start = str(now.date() + timedelta(now.hour >= f.EVENING))
     today, tomorrow = str(now.date()), str(now.date() + timedelta(1))
     old = {d: dict(x) for d, x in issue["days"].items() if d >= today}
     if not is_open and today < start:  # the models no longer cover today
         old[today] = {k: v for k, v in old.get(today, {}).items() if k not in f.HAZARDS}
     models = {}
+    if data and today == start and now.hour and today in data["days"]:
+        data = f.left_of(data, today, now.hour)  # what is over is no danger
     if data:
         days = f.shown_days(data, date.fromisoformat(start))
         for d, hazards in f.dangers(data, days).items():

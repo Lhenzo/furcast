@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
+import types
 from datetime import date, datetime, timedelta
 from email.message import Message
 from pathlib import Path
@@ -365,6 +367,7 @@ with tempfile.TemporaryDirectory() as folder:
     run = max((f.ROOT / "data/raw").glob("*.json")).stem
     assert f.RUN.format(run) in body
 
+    first_day = f.first_day
     # The final keeps the run and the draft it corrects, whatever ran since
     f.save("raw", "9999-01-01T0000Z", {"Paris": {"draft": "later"}})
     (f.ROOT / "body.md").write_text(body.replace("0/9°C", "1/9°C"), encoding="utf-8")
@@ -374,6 +377,34 @@ with tempfile.TemporaryDirectory() as folder:
     kept = kept["cities"]["Paris"]
     assert kept["run"] == run and kept["draft"] == kept["text"].replace("1/9", "0/9")
     assert kept["draft"] != kept["text"]
+
+    # The first hour shown is read in the issue: another run can use the same data
+    start, seen = f"{TODAY}T11:00", {}
+    cards = types.ModuleType("cards")
+    cards.draw = lambda name, text, models, path: seen.update({name: models})
+    sys.modules["cards"] = cards
+    f.fetch = lambda city: {
+        **fake(lambda m: 4),
+        "days": days,
+        "temp6h": [[1, 2, 3, 4]] * 8,
+    }
+    days = [(TODAY + timedelta(n)).isoformat() for n in range(8)]
+    os.environ["CITIES"] = "Paris, Nice"
+    f.first_day = lambda now: (TODAY, 11)
+    with contextlib.redirect_stdout(io.StringIO()):
+        f.draft()
+        body = (f.ROOT / "draft.md").read_text(encoding="utf-8")
+        f.first_day, f.fetch = first_day, real
+        os.environ |= {"SAVED": "true", "DAILY": "true"}
+        f.draft()
+        del os.environ["SAVED"], os.environ["DAILY"]
+        (f.ROOT / "body.md").write_text(body, encoding="utf-8")
+        f.final(f.ROOT / "body.md", TODAY.isoformat())
+    kept = json.loads((f.ROOT / f"data/final/{TODAY}.json").read_text("utf-8"))
+    assert {c["from"] for c in kept["cities"].values()} == {start}
+    assert seen["Nice"][str(TODAY.day)]["over"] == 1 and len(seen) == 2
+    assert "start:" not in (f.ROOT / "draft.md").read_text(encoding="utf-8")
+    del sys.modules["cards"]
 
 # Alert issue: opened once, commented only when something changes
 import alert
@@ -414,6 +445,78 @@ def run_alert(values, *issues, city="Paris", key="gust", day=3, hour="1200"):
         alert.main()
     return done
 
+
+# First day: the rest of today before 18:00, tomorrow after. The daily run shows whole days
+for hour, daily, day, first in (
+    (0, "", 1, 0),
+    (11, "", 1, 11),
+    (17, "false", 1, 17),
+    (18, "false", 2, 0),
+    (23, "", 2, 0),
+    (1, "true", 1, 0),
+    (15, "true", 2, 0),
+    (21, "true", 2, 0),
+):
+    os.environ["DAILY"] = daily
+    found = f.first_day(datetime(2027, 1, 1, hour, 59))
+    assert found == (date(2027, 1, day), first), (hour, daily, found)
+del os.environ["DAILY"]
+
+# The rest of a day: what came before is gone, the other days stay
+full_day = fake(lambda m: 9)
+steps = range(len(DAYS) * 24 - 1)
+for m in f.MODELS:
+    i = m["id"]
+    full_day["rain1h"][i] = [1 if n % 24 in (3, 4, 20) else 0 for n in steps]
+    full_day["rain3h"][i] = [0, 2, 0, 0, 0, 0, 1, 0] * 8
+    full_day.setdefault("gust1h", {})[i] = [90 if n % 24 == 9 else 30 for n in steps]
+    full_day.setdefault("temp1h", {})[i] = [n % 24 for n in range(48)]
+    full_day.setdefault("cloud1h", {})[i] = [
+        100 if n % 24 > 17 else 0 for n in range(48)
+    ]
+    full_day.setdefault("snow", {})[i] = [9] * 8
+full_day |= {"gust6h": [[30, 90, 30, 30] for _ in DAYS]}
+full_day |= {"temp6h": [[2, 8, 14, 20] for _ in DAYS]}
+before = json.dumps(full_day)
+part = f.left_of(full_day, DAYS[1], 18)
+assert json.dumps(full_day) == before  # the original is untouched
+got = {
+    k: part[k]["ecmwf_ifs"][:3]
+    for k in ("rain", "gust", "tmin", "tmax", "cloud", "snow")
+}
+assert got == {
+    "rain": [9, 1, 9],
+    "gust": [40, 30, 40],
+    "tmin": [-0.3, 18, -0.3],
+    "tmax": [9, 23, 9],
+    "cloud": [20, 100, 20],
+    "snow": [9, 1, 9],
+}, got
+assert part["gust6h"][:2] == [[30, 90, 30, 30], [None, None, None, 30]], part["gust6h"]
+assert part["temp6h"][1] == [None, None, None, 20]
+assert part["rain3h"]["ecmwf_ifs"][8:16] == [None] * 6 + [1, 0]
+night = f.left_of(full_day, DAYS[1], 4)["rain3h"]["ecmwf_ifs"]
+assert night[8:16] == [None, 1, 0, 0, 0, 0, 1, 0]  # cut in the middle of a block
+text = f.message(part, range(1, 8))
+assert (
+    "Mon 28: 🌦️ 18/23°C, moderate rain in the evening (1 mm), gusts 30 km/h\n" in text
+), text
+assert "\n\nMon 28: from 18:00.\n" in text and text.count("°C") == 7
+days = f.parse_final(f"## Paris\n\n```text\n{text}\n```", date(2026, 12, 28))
+assert (
+    days["Paris"]["days"][DAYS[1]]["when"] == ["evening"]
+    and len(days["Paris"]["days"]) == 7
+)
+late_morning = f.left_of(full_day, DAYS[1], 11)
+assert late_morning["temp6h"][1] == [None, 11, 14, 20]  # one hour left of the morning
+assert late_morning["gust6h"][1] == [None, 30, 30, 30]  # the 90 km/h came before
+assert "Mon 28: 🌦️ 11/23°C, moderate rain in the evening (1 mm), gusts 30 km/h\n" in (
+    f.message(late_morning, range(1, 8))
+)
+older = {k: v for k, v in full_day.items() if k not in {"temp1h", "cloud1h", "snow"}}
+assert (
+    f.left_of(older, DAYS[1], 18)["tmax"]["ecmwf_ifs"][1] == 9
+)  # not saved by the hour
 
 with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     f.ROOT = Path(folder)
@@ -520,19 +623,18 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     except SystemExit as error:
         assert "Paris" in str(error) and "Lyon" not in str(error)
     alert.write_issue = good
-    # After noon, the danger of today stays until midnight, and nothing says that it is over
-    noon = datetime.combine(TODAY, datetime.min.time(), alert.PARIS) + timedelta(
-        hours=15
-    )
+    # After 18:00, the danger of today stays until midnight, and nothing says that it is over
+    midnight = datetime.combine(TODAY, datetime.min.time(), alert.PARIS)
+    late = midnight + timedelta(hours=20)
     issue = {"number": 7, "state": "OPEN", "days": {str(TODAY): {"gust": 2}}}
     run_alert(40, hour="1540")
     paris = f.CONFIG["cities"][0]
     data, sent = f.saved(["Paris"], TODAY)[1]["Paris"], []
     alert.gh = lambda *args, body=None: sent.append((args[1], args[4:5], body)) or ""
     with contextlib.redirect_stdout(io.StringIO()):
-        alert.write_issue(paris, data, issue, False, None, noon)
-        alert.write_issue(paris, data, issue, False, None, noon + timedelta(hours=10))
-        alert.write_issue(paris, data, {**issue, "state": "CLOSED"}, False, None, noon)
+        alert.write_issue(paris, data, issue, False, None, late)
+        alert.write_issue(paris, data, issue, False, None, late + timedelta(hours=10))
+        alert.write_issue(paris, data, {**issue, "state": "CLOSED"}, False, None, late)
     assert [s[0] for s in sent] == ["edit", "edit"], sent
     assert "today: very strong wind, as announced" in sent[0][2], sent[0][2]
     assert sent[0][1] == (f"Alert: Paris, {f.label(str(TODAY))}",), sent[0][1]
@@ -540,7 +642,7 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     # Warnings by Météo-France: they open an alert anywhere, rain included, but not for avalanches
     nice = next(c for c in f.CONFIG["cities"] if c["name"] == "Nice")
     days = [str(TODAY + timedelta(n)) for n in range(2)]
-    morning = noon - timedelta(hours=6)
+    morning = midnight + timedelta(hours=9)
     run_alert(40, city="Nice", hour="1550")
     data = f.saved(["Nice"], TODAY)[1]["Nice"]
 
@@ -550,13 +652,13 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
         alert.gh = lambda *args, body=None: sent.append((args[1], args[4:5], body))
         found = {day: (max(c.values(), default=1), c) for day, c in zip(days, colors)}
         issue = {"number": 8, "state": state, "days": announced or {}}
-        warnings = ({"06": found}, noon) if colors else None
+        warnings = ({"06": found}, late) if colors else None
         with contextlib.redirect_stdout(io.StringIO()):
             alert.write_issue(city, data, issue, False, warnings, now)
         return [s[2] for s in sent]
 
     flood = {"rain and floods": 4, "wind": 2}
-    for now in (morning, noon):
+    for now in (morning, late):
         [text] = warn(now, {}, flood)
         assert f"🔴 **{alert.full(days[1])}**: red warning for rain and floods" in text
         assert "**🔴 red** for rain and floods, **🟡 yellow** for wind" in text, text
@@ -586,10 +688,10 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     # a danger seen by the models and the warning go together
     run_alert(95, city="Nice", day=1, hour="1555")
     data = f.saved(["Nice"], TODAY)[1]["Nice"]
-    [text] = warn(noon, {}, {"wind": 3}, data=data)
+    [text] = warn(late, {}, {"wind": 3}, data=data)
     assert "gusts 95 km/h, orange warning for wind" in text, text
     assert "🟠 Météo-France: orange warning for wind." in text
-    assert warn(noon, {}, flood, city={"name": "London", "tz": "Europe/London"}) == []
+    assert warn(late, {}, flood, city={"name": "London", "tz": "Europe/London"}) == []
     # No data since yesterday: unknown, not safe
     for path in (f.ROOT / "data/raw").glob("*.json"):
         path.unlink()
