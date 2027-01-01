@@ -419,7 +419,7 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     f.ROOT = Path(folder)
     third = (TODAY + timedelta(3)).isoformat()
     alert.vigilance = lambda: (
-        {"75": {third: (3, {"wind": 3})}},
+        {"75": {third: (2, {"wind": 2})}},
         datetime(2026, 12, 29, 16, tzinfo=alert.PARIS),
     )
     f.save("final", "2026-12-27", {"Paris": {"days": {third: {"gust": 49}}}})
@@ -431,7 +431,7 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
         f"🟠 **{alert.full(third)}**: gusts 75 km/h",
         "from 10:00 to 11:00",
         "said: gusts 49 km/h",
-        "🟠 orange** for wind",
+        "🟡 yellow** for wind",
         "⚠️ *Paris",
     ):
         assert words in body, (words, body)
@@ -505,7 +505,7 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     f.search = lambda name: lyon
     os.environ["CITIES"] = "lyon"
     [(action, title, lyon_body)] = run_alert(75, city="Lyon", hour="1510")
-    assert title.startswith("Alert: Lyon") and "🟠 orange" in lyon_body, lyon_body
+    assert title.startswith("Alert: Lyon") and "🟡 yellow" in lyon_body, lyon_body
     os.environ["CITIES"] = ""
     done = run_alert(40, (9, "OPEN", lyon_body), hour="1520")
     assert [d[:2] for d in done] == [("edit", "9")], done
@@ -537,6 +537,59 @@ with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
     assert "today: very strong wind, as announced" in sent[0][2], sent[0][2]
     assert sent[0][1] == (f"Alert: Paris, {f.label(str(TODAY))}",), sent[0][1]
     assert "can be closed" in sent[1][2] and sent[1][1] == ("Alert: Paris, over",)
+    # Warnings by Météo-France: they open an alert anywhere, rain included, but not for avalanches
+    nice = next(c for c in f.CONFIG["cities"] if c["name"] == "Nice")
+    days = [str(TODAY + timedelta(n)) for n in range(2)]
+    morning = noon - timedelta(hours=6)
+    run_alert(40, city="Nice", hour="1550")
+    data = f.saved(["Nice"], TODAY)[1]["Nice"]
+
+    def warn(now, *colors, state="CLOSED", announced=None, data=data, city=nice):
+        """What is sent for the warnings of today and tomorrow."""
+        sent.clear()
+        alert.gh = lambda *args, body=None: sent.append((args[1], args[4:5], body))
+        found = {day: (max(c.values(), default=1), c) for day, c in zip(days, colors)}
+        issue = {"number": 8, "state": state, "days": announced or {}}
+        warnings = ({"06": found}, noon) if colors else None
+        with contextlib.redirect_stdout(io.StringIO()):
+            alert.write_issue(city, data, issue, False, warnings, now)
+        return [s[2] for s in sent]
+
+    flood = {"rain and floods": 4, "wind": 2}
+    for now in (morning, noon):
+        [text] = warn(now, {}, flood)
+        assert f"🔴 **{alert.full(days[1])}**: red warning for rain and floods" in text
+        assert "**🔴 red** for rain and floods, **🟡 yellow** for wind" in text, text
+        assert "- The models say: gusts 30 km/h, rain in the day 0 mm." in text
+        state = json.loads(alert.re.search(alert.STATE.format("(.*?)"), text)[1])
+        assert state == {"Nice": {days[1]: {"rain and floods": 2}}}, state
+        [text] = warn(now, {"wind": 3}, {})
+        assert f"🟠 **{alert.full(days[0])}**, today: orange warning for wind" in text
+        assert "⚠️ *Nice" in text and "Warning by Météo-France." in text
+        assert warn(now, {"avalanches": 4}, {"wind": 2}) == []
+        # closed by hand: silent, until it gets worse
+        told = {days[0]: {"wind": 1}}
+        assert warn(now, {"wind": 3}, {}, announced=told) == []
+        assert warn(now, {"wind": 4}, {}, announced=told)
+        # open: what changes is announced, and an unread warning stands
+        opened = {"state": "OPEN", "announced": told}
+        assert "red warning for wind, worse" in warn(now, {"wind": 4}, {}, **opened)[1]
+        over, news = warn(now, {}, {}, **opened)
+        assert "can be closed" in over and "no longer expected" in news
+        [text] = warn(now, **opened)
+        assert "orange warning for wind" in text and "can be closed" not in text
+        # without data from the models
+        [text] = warn(now, {}, flood, data=None)
+        assert (
+            "red warning for rain and floods" in text and "The models say" not in text
+        )
+    # a danger seen by the models and the warning go together
+    run_alert(95, city="Nice", day=1, hour="1555")
+    data = f.saved(["Nice"], TODAY)[1]["Nice"]
+    [text] = warn(noon, {}, {"wind": 3}, data=data)
+    assert "gusts 95 km/h, orange warning for wind" in text, text
+    assert "🟠 Météo-France: orange warning for wind." in text
+    assert warn(noon, {}, flood, city={"name": "London", "tz": "Europe/London"}) == []
     # No data since yesterday: unknown, not safe
     for path in (f.ROOT / "data/raw").glob("*.json"):
         path.unlink()

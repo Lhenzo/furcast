@@ -15,7 +15,7 @@ Weather apps usually show one answer. Furcast compares what the models say, show
 2. **Every Sunday**, it opens an [issue](../../issues?q=label%3Aforecast) with a draft for each city, charts comparing the models, and the few days that need a decision.
 3. **The draft is corrected by hand**, directly in the issue.
 4. **Closing the issue** draws one image per city, ready to share.
-5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens for the city on any day of the week. Paris gets all of them, the other cities only the big ones. One label on it starts a live watch: nearby weather stations, radar, lightning, hail and snow every 15 minutes, with a message ready to share when it gets worse.
+5. **When a dangerous day is ahead**, wind, rain, heat, cold or snow, an alert issue opens for the city on any day of the week. Paris gets all of them, the other cities only the big ones and the orange and red warnings by Météo-France. One label on it starts a live watch: nearby weather stations, radar, lightning, hail and snow every 15 minutes, with a message ready to share when it gets worse.
 
 A draft line looks like this, and the image is drawn from it:
 

@@ -48,6 +48,7 @@ department = "31"
 # A day is dangerous when the median of the models reaches the first number,
 # or 30% of the votes reach the second. Starting guesses, to be tuned with real events.
 # In cities without focus, only the second number opens an alert (the first for tmin), and never rain.
+# An orange or red warning by Météo-France opens one in any French city, rain included.
 [alerts]
 gust = [70, 90]  # km/h
 rain = [30, 50]  # mm in a day

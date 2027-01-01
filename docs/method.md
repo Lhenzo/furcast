@@ -34,6 +34,8 @@ Each hazard has two limits in `config.toml`. A day raises an alert when the medi
 
 Only Paris, marked `focus = true`, gets an alert for every dangerous day. In the other cities, an alert opens for big events: level 2, or -5°C for cold, and never for rain. 30% of the votes is not enough there.
 
+An orange or red warning by Météo-France opens an alert in any French city, whatever the models say, heavy rain included: the official service decides on safety. Avalanches are left out, since they concern the mountains of the department. Warnings are by department, so a city can be quiet inside an orange one. Bruxelles and London have no official source that is read, only a link.
+
 The limits are starting guesses, the same for all cities. Dangerous days also come first in "Look at these first", in every city.
 
 Thunderstorms and hail are not in the alerts yet: many models never report them.

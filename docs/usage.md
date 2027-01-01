@@ -25,6 +25,7 @@ After each run, daily or started by hand, an issue labelled `alert` opens for ea
 | Heat | from 34°C | from 38°C |
 | Cold | from -5°C | from -5°C |
 | Heavy rain | from 30 mm in a day or 10 mm in an hour | never |
+| Orange or red warning by Météo-France | yes | yes, rain included (French cities) |
 
 Other cities follow the rules of Paris when their name is typed in Run workflow, or while their alert is open. What opens no alert still comes first in the weekly issue.
 
@@ -32,6 +33,7 @@ Other cities follow the rules of Paris when their name is typed in Run workflow,
 - A comment is added when a day appears, gets worse, or gets better.
 - Closing it silences it, until something gets worse, or until a run is started by hand with the name of a city still in danger.
 - A city outside `config.toml` gets its alert when its name is typed in Run workflow. Daily runs do not cover it: run it again to update it.
+- Warnings by Météo-France cover the same day and the next. They are read at each run, so one published in the morning waits for the evening run, unless a run is started by hand.
 
 Limits are in `config.toml`, explained in [Method](method.md#alerts).
 
