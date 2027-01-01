@@ -27,18 +27,22 @@ Limits are in `config.toml`, explained in [Method](method.md#alerts).
 
 ## Following a storm live
 
-1. Add the label `watch` to the alert issue, a few hours before the danger. It works from the GitHub app. Without an alert: Actions, watch, Run workflow, with the cities and the number of hours.
-2. A comment appears within two minutes and is rewritten every 10 minutes, without a notification: measured gusts, heavy rain, lightning, hail, official warning, and the next 3 hours.
-3. A new comment with a mention comes only when something reaches a level for the first time, 🟠 then 🔴, or comes back after two calm hours.
-4. It ends by itself after 11 hours. Closing the issue or removing the label stops it at the next check, within 10 minutes.
+1. Add the label `watch` to the alert issue, a few hours before the danger. It works from the GitHub app. Without an alert: Actions, watch, Run workflow, with the cities, such as `Toulouse, Lyon`, and the number of hours. Each city gets its own issue and its own watch, even outside `config.toml`. Several watches can run at the same time, one per issue.
+2. A comment appears within two minutes and is rewritten every 15 minutes, without a notification: links to check at a glance, one line that sums up, then the details of each danger, the official warning and the next hour. Snow and temperature only appear when they matter.
+3. A new comment with a mention comes only when something reaches a level for the first time, 🟠 then 🔴, or comes back after two calm hours. It ends with a message ready to share, made from what was measured and the next hour. Read it before sending: it can be up to an hour behind for a weather station, and the time of each measure is written.
+4. It ends by itself after 11 hours. Closing the issue or removing the label stops it at the next check, within 15 minutes.
 
 | Row | 🟠 | 🔴 |
 |---|---|---|
-| Measured gusts | first limit of `config.toml` | second limit |
-| Heavy rain | 10 km² of heavy echo within 30 km | within 10 km |
-| Lightning | within 50 km | within 20 km, or thunderstorm reported by an airport |
-| Hail | possible: very strong echo within 30 km | reported by an airport |
+| Measured gusts | first limit of `config.toml`, such as 70 km/h | second limit |
+| Heavy rain | 10 km² of heavy echo within 30 km, or the first hourly limit at a station | within 10 km, or the second limit |
+| Lightning | within 50 km | within 20 km, or thunderstorm reported by an airport within 25 km |
+| Hail | possible: very strong echo within 30 km | reported by an airport within 25 km |
+| Snow and ice | snow reported by an airport | heavy snow or freezing rain |
+| Heat and cold | first limit of `config.toml` | second limit |
 | Official warning (France) | orange | red |
+
+A report from further than 25 km only counts when something confirms it: see [Method](method.md#live-watch). Otherwise the table calls it a one-off, and nobody is mentioned.
 
 "No data" means the source did not answer: it never means that all is calm. If the watch itself breaks, a comment says so.
 

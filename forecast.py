@@ -119,6 +119,17 @@ def search(name):
     }
 
 
+def links(city):
+    """Line of links to check a city at a glance. Keraunos and Blitzortung are never read: their terms exclude it."""
+    found = [f"[meteoblue]({city['meteoblue']})"] if "meteoblue" in city else []
+    if "warnings" in city:
+        found.append(f"[official warnings]({city['warnings']})")
+    found.append("[Keraunos, storms](https://www.keraunos.org/)")
+    spot = f"#8/{city['lat']:.2f}/{city['lon']:.2f}" if "lat" in city else ""
+    found.append(f"[Blitzortung, lightning](https://map.blitzortung.org/{spot})")
+    return "🔎 " + " · ".join(found)
+
+
 def pick_cities(names):
     """Cities of a comma-separated list, or all of config.toml if it is empty."""
     known = {c["name"].casefold(): c for c in CONFIG["cities"]}
@@ -575,7 +586,9 @@ def build_issue(forecasts, stamp=None):
         "This draft is corrected by hand. Once the issue is closed, the final forecast is in the last comment, as one image per city."
     ]
     for city, data, days in forecasts:
-        parts.append(f"## {city['name']}\n\n```text\n{message(data, days)}\n```")
+        parts.append(
+            f"## {city['name']}\n\n{links(city)}\n\n```text\n{message(data, days)}\n```"
+        )
         if "found" in city:
             parts.append(
                 f"Place found: **{city['found']}**. If it is the wrong one, add the right one to `config.toml` with its coordinates."
@@ -590,7 +603,7 @@ def build_issue(forecasts, stamp=None):
         tables = "\n\n".join(table(data, key, days) for key in VARS)
         parts.append(
             f"<details><summary>Exact numbers for {city['name']}</summary>\n\n"
-            f"[Compare on meteoblue]({city['meteoblue']})\n\n{tables}\n\n</details>"
+            f"{tables}\n\n</details>"
         )
     guide = [
         "| Model | Votes: days 0-1 / 2-4 / 5+ | Strengths and limits | Basis |",
@@ -687,7 +700,9 @@ def parse_final(body, start):
     }
     cities = {}
     for name, text in re.findall(
-        r"^## (.+?)\s*\n+```text\n(.*?)\n```", body.replace("\r\n", "\n"), re.M | re.S
+        r"^## (.+?)\s*\n+(?:🔎[^\n]*\n+)?```text\n(.*?)\n```",
+        body.replace("\r\n", "\n"),
+        re.M | re.S,
     ):
         days = {}
         for number, tmin, tmax, rest in LINE.findall(text):

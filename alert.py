@@ -9,7 +9,9 @@ OLD.json: the last alert issue, from `gh issue list --label alert --state all --
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -44,13 +46,28 @@ def read(url, query=None):
             with urllib.request.urlopen(request, timeout=30) as r:
                 return r.read()
         except OSError as error:
-            if not pause or getattr(error, "code", 0) == 404:
+            if not pause or getattr(error, "code", 0) in {400, 404}:
                 raise
             time.sleep(pause)
 
 
+def gh(*args, body=None):
+    """Run the GitHub command line, tried three times."""
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as file:
+        if body is not None:
+            file.write(body)
+            file.flush()
+            args = [a.replace("BODY", file.name) for a in args]
+        for n in range(3):
+            done = subprocess.run(["gh", *args], capture_output=True, text=True)
+            if done.returncode == 0:
+                return done.stdout
+            time.sleep(5 * n)
+    raise RuntimeError(f"gh {args[0]} {args[1]}: {done.stderr.strip()}")
+
+
 def vigilance():
-    """Météo-France warnings: {department: {day: (color, [phenomena])}} and their time. Today and tomorrow only."""
+    """Météo-France warnings: {department: {day: (color, {phenomenon: color})}} and their time. Today and tomorrow only."""
     store = "https://meteofrance.s3.sbg.io.cloud.ovh.net/"
     now = datetime.now(PARIS)
     for day in (now, now - timedelta(days=1)):  # nothing yet early in the morning
@@ -67,11 +84,11 @@ def vigilance():
     for period in product["periods"]:
         day = local(period["begin_validity_time"]).date().isoformat()
         for place in period["timelaps"]["domain_ids"]:
-            what = [
-                PHENOMENA.get(p["phenomenon_id"], "other")
+            what = {
+                PHENOMENA.get(p["phenomenon_id"], "other"): p["phenomenon_max_color_id"]
                 for p in place["phenomenon_items"]
                 if p["phenomenon_max_color_id"] >= 2
-            ]
+            }
             found.setdefault(place["domain_id"], {})[day] = (
                 place["max_color_id"],
                 what,
@@ -264,8 +281,8 @@ def main(old_file):
     )
     if new:
         body.append(
-            "**To follow it live**, add the label `watch` to this issue a few hours before: gusts, rain, hail and lightning "
-            "are then checked every 10 minutes for 11 hours, with a comment only when it gets worse. Closing the issue stops it."
+            "**To follow it live**, add the label `watch` to this issue a few hours before: gusts, rain, lightning, hail, snow and temperature "
+            "are then checked every 15 minutes for 11 hours, with a comment only when it gets worse. Closing the issue stops it."
         )
     body.append(STATE.format(json.dumps(new)))
     Path("alert.md").write_text("\n\n".join(body), encoding="utf-8")

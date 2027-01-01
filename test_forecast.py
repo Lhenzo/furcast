@@ -120,6 +120,12 @@ edited = body.replace(
     "Mon 28: 🌧️ -2/7°C, heavy rain in the morning (6 mm), gusts 65 km/h, stay in this evening!",
 )
 assert edited != body
+several = "\n\n".join(
+    f"## {name}\n\n🔎 [links](x)\n\n```text\nMon 28: 4/9°C, dry\n```\n\nCharts"
+    for name in ("Paris", "Nice", "London")
+)
+several = f.parse_final(several, date(2026, 12, 27))
+assert list(several) == ["Paris", "Nice", "London"], several
 days = f.parse_final(edited.replace("\n", "\r\n"), date(2026, 12, 27))["Paris"]["days"]
 assert len(days) == 7 and "2027-01-03" in days, days
 assert days["2026-12-28"] == {
